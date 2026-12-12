@@ -7,7 +7,9 @@
 //   🐉 │ Opus │ Ctx: 37% ████░░░░░░ │ $0.42 │ my-project │ ⚡ Update available
 //
 // Context bar is color-coded:
-//   Green (0-49%) → Yellow (50-79%) → Red (80%+)
+//   Green (0-49%) → Yellow (50-74%) → Red (75%+)
+// The percentage is relative to the auto-compact window (CC 2.1.336+), so the
+// warnings follow a window set with /autocompact or CLAUDE_CODE_AUTO_COMPACT_WINDOW.
 
 const fs = require('fs');
 const path = require('path');
@@ -17,6 +19,58 @@ const sentinel = require('../../lib/sentinel-state');
 
 const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const cacheFile = path.join(configDir, 'cache', 'hydra-update-check.json');
+
+function versionAtLeast(v, min) {
+  const a = String(v || '').split('.').map(Number);
+  const b = min.split('.').map(Number);
+  if (a.length < 3 || a.some(isNaN)) return false;
+  for (let i = 0; i < b.length; i++) {
+    if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i];
+  }
+  return true;
+}
+
+// "200000", "500k", "1M" -> tokens; invalid or < 100000 -> null
+function parseTokens(s) {
+  const m = /^(\d+(?:\.\d+)?)\s*([km])?$/i.exec(String(s ?? '').trim());
+  if (!m) return null;
+  const n = Math.round(Number(m[1]) * ({ k: 1e3, m: 1e6 }[(m[2] || '').toLowerCase()] || 1));
+  return n >= 100000 ? n : null;
+}
+
+// Settings files, highest precedence first.
+function readSettings(data) {
+  const proj = data.workspace?.project_dir || data.workspace?.current_dir || data.cwd;
+  const files = typeof proj === 'string'
+    ? [path.join(proj, '.claude', 'settings.local.json'), path.join(proj, '.claude', 'settings.json')]
+    : [];
+  files.push(path.join(configDir, 'settings.json'));
+  const out = [];
+  for (const f of files) {
+    try {
+      const st = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (st && typeof st === 'object') out.push(st);
+    } catch (e) { /* missing/invalid — skip */ }
+  }
+  return out;
+}
+
+function resolveCompactWindow(data) {
+  const env = parseTokens(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+  if (env) return env;
+  const id = data.model?.id;
+  for (const st of readSettings(data)) {
+    const w = parseTokens(st.modelSettings?.[id]?.autoCompactWindow) || parseTokens(st.autoCompactWindow);
+    if (w) return w;
+  }
+  return null;
+}
+
+function autoCompactOff(data) {
+  const t = (v) => /^(1|true)$/i.test(String(v || '').trim());
+  if (t(process.env.DISABLE_AUTO_COMPACT) || t(process.env.DISABLE_COMPACT)) return true;
+  return readSettings(data).some((st) => st.autoCompactEnabled === false);
+}
 
 let input = '';
 process.stdin.on('data', (chunk) => (input += chunk));
@@ -28,19 +82,27 @@ process.stdin.on('end', () => {
     const model = data.model?.display_name || 'Unknown';
 
     // === Context Usage ===
-    // Use precomputed used_percentage from Claude Code (most reliable)
-    const ctxPct = Math.round(data.context_window?.used_percentage || 0);
+    // CC 2.1.336+: used_percentage is already relative to the auto-compact window.
+    // Older: recompute from tokens against the configured window when we can find it.
+    const cw = data.context_window || {};
+    let ctxPct = Math.round(cw.used_percentage || 0);
+    if (!versionAtLeast(data.version, '2.1.336')) {
+      const W = resolveCompactWindow(data);
+      if (W && typeof cw.total_input_tokens === 'number') {
+        ctxPct = Math.round(cw.total_input_tokens * 100 / Math.min(W, cw.context_window_size || W));
+      }
+    }
 
     // Build visual context bar (10 chars wide)
-    const filled = Math.round(ctxPct / 10);
+    const filled = Math.round(Math.min(Math.max(ctxPct, 0), 100) / 10);
     const empty = 10 - filled;
     const bar = '█'.repeat(filled) + '░'.repeat(empty);
 
-    // Color-code: Green <50%, Yellow 50-79%, Red 80%+
+    // Color-code: Green <50%, Yellow 50-74%, Red 75%+
     let ctxColor;
     if (ctxPct < 50) {
       ctxColor = '\x1b[32m'; // Green
-    } else if (ctxPct < 80) {
+    } else if (ctxPct < 75) {
       ctxColor = '\x1b[33m'; // Yellow
     } else {
       ctxColor = '\x1b[31m'; // Red
@@ -91,11 +153,15 @@ process.stdin.on('end', () => {
       parts.push(updateNotice);
     }
 
-    // Compaction warning — only show at 70%+ context usage
-    if (ctxPct >= 80) {
+    // Warning — only at 75%+ of the compact window; wording depends on auto-compact
+    if (ctxPct < 75) {
+      // no warning — skip the settings reads below
+    } else if (autoCompactOff(data)) {
+      if (ctxPct >= 85) parts.push(`\x1b[31m⚠ Context nearly full\x1b[0m`);
+    } else if (ctxPct >= 85) {
       parts.push(`\x1b[31m⚠ Compacting soon!\x1b[0m`);
-    } else if (ctxPct >= 70) {
-      parts.push(`\x1b[31m⚠ Auto-compact at 85%\x1b[0m`);
+    } else if (ctxPct >= 75) {
+      parts.push(`\x1b[31m⚠ Nearing auto-compact\x1b[0m`);
     }
 
     // === Sentinel Indicator: 3 states (pending / clean / quiet) ===

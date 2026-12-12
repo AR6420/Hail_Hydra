@@ -17,7 +17,7 @@ const os = require('os');
 
 const { tierCost, emptyStats, makeSummary } = require('../../lib/token-math-core');
 
-// Keyed by GENERATION (current prices, verified 2026-10): point releases of
+// Keyed by GENERATION (current prices, verified 2026-12): point releases of
 // one generation share a price, but generations within a family differ.
 // getGeneration() owns the model→generation mapping via GENERATIONS below;
 // only add an entry when Anthropic publishes a new price.
@@ -35,7 +35,8 @@ const PRICING = {
   'opus-4.5':       { input: 5,    output: 25,   cacheWrite: 6.25,  cacheWrite1h: 10,   cacheRead: 0.50 },
   'opus-5.5':       { input: 4,    output: 20,   cacheWrite: 5,     cacheWrite1h: 8,    cacheRead: 0.20 },
   'fable-5':        { input: 10,   output: 50,   cacheWrite: 12.5,  cacheWrite1h: 20,   cacheRead: 1.00 },
-  'fable-5.1':      { input: 10,   output: 50,   cacheWrite: 12.5,  cacheWrite1h: 20,   cacheRead: 0.25 }
+  'fable-5.1':      { input: 10,   output: 50,   cacheWrite: 12.5,  cacheWrite1h: 20,   cacheRead: 0.25 },
+  'fable-5.2':      { input: 8,    output: 40,   cacheWrite: 10,    cacheWrite1h: 16,   cacheRead: 0.20 }
 };
 
 // Per family, [minVersionCode, generation] newest first; version code is
@@ -46,7 +47,7 @@ const GENERATIONS = {
   haiku:  [[505, 'haiku-5.5'], [405, 'haiku-4.5']],
   sonnet: [[505, 'sonnet-5.5'], [500, 'sonnet-5'], [400, 'sonnet-4']],
   opus:   [[505, 'opus-5.5'], [405, 'opus-4.5'], [400, 'opus-4']],
-  fable:  [[501, 'fable-5.1'], [500, 'fable-5']]
+  fable:  [[502, 'fable-5.2'], [501, 'fable-5.1'], [500, 'fable-5']]
 };
 // (?![0-9]) keeps a date suffix (claude-opus-4-20250514) from reading as a minor.
 const MODEL_RE = /^claude-(haiku|sonnet|opus|fable|mythos)-(\d+)(?:-(\d{1,2})(?![0-9]))?/;

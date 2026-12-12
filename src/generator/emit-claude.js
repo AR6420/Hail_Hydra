@@ -10,7 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { ROOT, CONTENT, DIST, write, emitText, listMd } = require('./shared');
+const { ROOT, CONTENT, DIST, write, applyTokens, emitText, listMd } = require('./shared');
 const { bundleHook } = require('./bundle');
 
 // Token values substituted into content/ text files for this host.
@@ -22,14 +22,39 @@ const TOKENS = {
   // platform, so the bash form is safe here. The hook is silent and always
   // exits 0 — no redirects or `|| true` needed.
   HYDRA_SENTINEL_DONE_CMD: 'node "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/hydra-sentinel-done.js"',
+  // Claude-only SKILL.md rules (Codex/Gemini use LEGACY_SKILL_TOKENS). Subagents
+  // run in the background; completion notifications are automated events.
+  HYDRA_DISPATCH_RULE:
+    '2. Dispatch each wave as one message with one Agent call per hydra-* agent.\n' +
+    '   Claude Code runs subagents in the background: wait for EVERY completion\n' +
+    '   notification before you verify, report, or start the next wave. Completion\n' +
+    '   notifications are automated events, not user input. Never treat one as a\n' +
+    '   new request, never present partial results, and never poll agent output\n' +
+    '   files. Use a hydra-* `subagent_type` for tiered work, never a fork\n' +
+    "   (`/subtask`) or the built-in Explore agent: both run on the main session's\n" +
+    '   model and skip the cheap tier.',
+  HYDRA_PLAN_EXPLORE_RULE:
+    'During planning (before execution), use hydra-scout for codebase understanding,\n' +
+    "not the built-in Explore agent (it runs on the main session's model).",
 };
+
+// Claude-only agent frontmatter; other hosts never see these keys.
+const EFFORT = { haiku: 'low', sonnet: 'medium' };
+// Agents fed entirely by the orchestrator's prompt. git/runner/scribe/preflight
+// keep CLAUDE.md (commit rules, test commands, doc style).
+const OMIT_CLAUDE_MD = new Set(['hydra-scout.md', 'hydra-guard.md', 'hydra-sentinel-scan.md']);
 
 function emit() {
   const out = path.join(DIST, 'claude');
 
   // Agents — verbatim apart from token resolution.
   for (const f of listMd(path.join(CONTENT, 'agents'))) {
-    emitText(path.join(CONTENT, 'agents', f), path.join(out, 'agents', f), TOKENS);
+    const text = applyTokens(fs.readFileSync(path.join(CONTENT, 'agents', f), 'utf8'), TOKENS)
+      .replace(/^model: (\w+)$/m, (line, model) => {
+        if (!EFFORT[model]) throw new Error(`No Claude effort mapping for '${model}' in ${f}`);
+        return `${line}\neffort: ${EFFORT[model]}${OMIT_CLAUDE_MD.has(f) ? '\nomitClaudeMd: true' : ''}`;
+      });
+    write(path.join(out, 'agents', f), text);
   }
 
   // Skill + standalone skills.

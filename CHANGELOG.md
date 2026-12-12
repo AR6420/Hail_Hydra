@@ -5,6 +5,50 @@ All notable changes to the Hydra framework will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-12
+
+### Added
+- **Fable 5.2 pricing** ($8 in / $40 out, $0.20 cache read). Fable 5.2 and
+  Mythos 5.2 turns were billed at Fable 5.1 rates before.
+
+### Changed
+- **Claude Code: Hydra waits for background subagents.** Claude Code runs
+  subagents in the background. The protocol now dispatches each wave in one
+  message, waits for every completion notification before verifying or
+  reporting, and treats notifications as automated events, not user requests.
+  Codex CLI and Gemini CLI keep the previous rule.
+- **Claude Code: tiered work stays on Hydra agents.** The protocol steers Claude
+  away from fork subagents (`/subtask`) and the built-in Explore agent, which run
+  on the main session's model. Plan mode now uses hydra-scout.
+- **Claude Code: per-agent effort and lean context.** Agents set `effort`
+  (`low` on the cheap tier, `medium` on the mid tier). hydra-scout, hydra-guard
+  and hydra-sentinel-scan set `omitClaudeMd: true` (Claude Code 2.1.271+): their
+  prompt carries everything they need. `CLAUDE_CODE_EFFORT_LEVEL` still overrides.
+- **Claude Code: `/hydra:stats` no longer repeats `/usage`.** The Turns and
+  Actual cost lines are gone and the card points to `/usage`. Per-tier costs,
+  delegation rate, all-Opus baseline and savings stay.
+
+### Removed
+- Strikethrough Was/Now display in Claude Code `/hydra:stats`.
+  `HYDRA_STRIKETHROUGH` no longer has any effect.
+
+### Fixed
+- **Status line context warnings follow your auto-compact window.** On Claude
+  Code 2.1.336+ the context percentage is relative to the auto-compact window,
+  so the bar is now yellow from 50%, red from 75%, with "Nearing auto-compact"
+  at 75% and "Compacting soon!" at 85%. Older versions recompute the percentage
+  from `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or `autoCompactWindow` in settings.
+  With auto-compact disabled the warning reads "Context nearly full". The
+  hardcoded "Auto-compact at 85%" text is gone.
+
+### Security
+- **Auto-guard no longer trusts codebase-map values (all hosts).** The risk
+  note injected after substantial edits read `risk` and `dependents_count`
+  from `.claude/hydra/codebase-map.json` unchecked, so a crafted map in a
+  cloned repo could inject text into the model's context. `risk` must now be
+  low/medium/high/critical, `dependents_count` a non-negative integer, and the
+  edited file name is reduced to filename-safe characters.
+
 ## [2.5.3] - 2026-10-12
 
 ### Changed
@@ -482,6 +526,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wave execution, verification reports, handoff protocol
 - 4 orchestrator-level speed optimizations
 
+[2.6.0]: https://github.com/AR6420/Hail_Hydra/compare/v2.5.3...v2.6.0
 [2.2.0]: https://github.com/AR6420/Hail_Hydra/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/AR6420/Hail_Hydra/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/AR6420/Hail_Hydra/compare/v2.0.3...v2.1.0

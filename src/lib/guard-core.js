@@ -19,6 +19,8 @@ function isSubstantial({ toolKind, oldStr, newStr }) {
          (oldStr || '').length > 200 || (newStr || '').length > 200;
 }
 
+const RISKS = ['low', 'medium', 'high', 'critical'];
+
 // Best-effort risk lookup from the project codebase map.
 // configDirName is the host's project config dir ('.claude' | '.gemini' | '.codex').
 function riskNote(filePath, configDirName) {
@@ -28,8 +30,12 @@ function riskNote(filePath, configDirName) {
     const map = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
     const relPath = path.relative(process.cwd(), filePath).split(path.sep).join('/');
     const fileEntry = map.files && map.files[relPath];
-    if (fileEntry && fileEntry.risk) {
-      return ` Risk: ${fileEntry.risk} (${fileEntry.dependents_count || 0} dependents).`;
+    // The map lives in the repo (untrusted): allowlist risk and coerce the
+    // count so no free-form map text reaches the injected directive.
+    if (fileEntry && RISKS.includes(fileEntry.risk)) {
+      const n = fileEntry.dependents_count;
+      const deps = Number.isSafeInteger(n) && n >= 0 ? n : 0;
+      return ` Risk: ${fileEntry.risk} (${deps} dependents).`;
     }
   } catch {}
   return '';
@@ -54,7 +60,9 @@ function processEdit({ sessionId, toolKind, filePath, oldStr, newStr, configDirN
   if (!isSubstantial({ toolKind, oldStr, newStr })) return null;
 
   const note = riskNote(cleanPath, configDirName);
-  return `🐉 Hydra Auto-Guard: Substantial change to ${path.basename(cleanPath)}.${note} Dispatch hydra-sentinel-scan to verify integration before presenting results to the user.`;
+  // Repo file names are untrusted too: keep only filename-safe chars in the directive.
+  const name = path.basename(cleanPath).replace(/[^\w.@+-]/g, '_').slice(0, 80);
+  return `🐉 Hydra Auto-Guard: Substantial change to ${name}.${note} Dispatch hydra-sentinel-scan to verify integration before presenting results to the user.`;
 }
 
 module.exports = { isSubstantial, riskNote, processEdit };

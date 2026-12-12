@@ -27,11 +27,12 @@
 const fs = require('fs');
 const path = require('path');
 
-const { ROOT, CONTENT, DIST, write, applyTokens, listMd } = require('./shared');
+const { ROOT, CONTENT, DIST, write, applyTokens, listMd, LEGACY_SKILL_TOKENS } = require('./shared');
 const { bundleHook } = require('./bundle');
 
 // Shell expression for the installed hooks dir, used in bash blocks.
 const TOKENS = {
+  ...LEGACY_SKILL_TOKENS,
   HYDRA_HOOKS_DIR_SH: '${CODEX_HOME:-$HOME/.codex}/hydra/hooks',
   // Full sentinel-done invocation. Codex shells out via PowerShell/cmd on
   // Windows, where bash `${VAR:-...}` / `/dev/null` / `|| true` all break —

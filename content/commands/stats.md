@@ -12,7 +12,7 @@ Math + JSONL parsing live in the shared helper at
 `~/.claude/hooks/hydra-token-math.js`. Statusline and `/hydra:stats` both
 call it so numbers stay consistent.
 
-## Pricing (per 1M tokens, verified 2026-10)
+## Pricing (per 1M tokens, verified 2026-12)
 
 | Generation        | Models                       | Input | Output | 5m write | 1h write | Cache read |
 |-------------------|------------------------------|-------|--------|----------|----------|------------|
@@ -27,6 +27,7 @@ call it so numbers stay consistent.
 | Opus 5.5          | opus-5-5                     | $4    | $20    | $5       | $8       | $0.20      |
 | Fable 5           | fable-5, mythos-5            | $10   | $50    | $12.50   | $20      | $1.00      |
 | Fable 5.1         | fable-5-1, mythos-5-1        | $10   | $50    | $12.50   | $20      | $0.25      |
+| Fable 5.2         | fable-5-2, mythos-5-2        | $8    | $40    | $10      | $16      | $0.20      |
 
 Prices are keyed by generation; newer unknown point releases bill at the
 newest known generation of their family. The Haiku 5.5 band is chosen per
@@ -44,24 +45,7 @@ delegations and they reduce (never increase) reported savings.
 ## Run
 
 ```bash
-# Strikethrough capability detection — env-heuristic only.
-USE_STRIKETHROUGH=0
-[ "$TERM_PROGRAM" = "Apple_Terminal" ] && USE_STRIKETHROUGH=1
-[ "$TERM_PROGRAM" = "iTerm.app" ]      && USE_STRIKETHROUGH=1
-[ "$TERM_PROGRAM" = "vscode" ]         && USE_STRIKETHROUGH=1
-[ -n "$KITTY_WINDOW_ID" ]              && USE_STRIKETHROUGH=1
-[ "$TERM" = "alacritty" ]              && USE_STRIKETHROUGH=1
-[ -n "$WEZTERM_PANE" ]                 && USE_STRIKETHROUGH=1
-[ -n "$WT_SESSION" ]                   && USE_STRIKETHROUGH=1
-# Known-incompatible terminals (force fallback, overrides green-list)
-[ -n "$MSYSTEM" ]                      && USE_STRIKETHROUGH=0
-[ -n "$CYGWIN" ]                       && USE_STRIKETHROUGH=0
-echo "$TERM" | grep -q "cygwin"        && USE_STRIKETHROUGH=0
-# User override
-[ "$HYDRA_STRIKETHROUGH" = "0" ] && USE_STRIKETHROUGH=0
-[ "$HYDRA_STRIKETHROUGH" = "1" ] && USE_STRIKETHROUGH=1
-
-HYDRA_USE_STRIKETHROUGH="$USE_STRIKETHROUGH" node -e "
+node -e "
 const path = require('path');
 const os = require('os');
 const helperPath = path.join(os.homedir(), '.claude', 'hooks', 'hydra-token-math.js');
@@ -80,12 +64,7 @@ if (!summary.available) {
   process.exit(0);
 }
 
-const useStrike = process.env.HYDRA_USE_STRIKETHROUGH === '1';
-const STRIKE     = useStrike ? '\x1b[9m'  : '';
-const STRIKE_OFF = useStrike ? '\x1b[29m' : '';
 const GREEN = '\x1b[32m';
-const BOLD  = '\x1b[1m';
-const DIM   = '\x1b[2m';
 const RESET = '\x1b[0m';
 
 function fmt(n) {
@@ -95,7 +74,7 @@ function fmt(n) {
 }
 
 const { stats, totalTurns, haikuCost, sonnetCost, opusCost, fableCost,
-        actualCost, hypotheticalCost, savedUSD, savedPct,
+        hypotheticalCost, savedUSD, savedPct,
         delegatedTurns, delegationRate, sessionFile, unknownModels } = summary;
 
 const bar = '━'.repeat(40);
@@ -106,7 +85,6 @@ if (delegatedTurns === 0 || savedUSD < 0.01) {
   console.log('🐉 Hydra Stats');
   console.log(bar);
   console.log('Session: ' + path.basename(sessionFile));
-  console.log('Turns:   ' + totalTurns);
   console.log(bar);
   console.log('');
   console.log('🟣 Opus  (' + stats.opus.turns + ' turns):  ' + fmt(stats.opus.input + stats.opus.cache_create) + ' in / ' + fmt(stats.opus.output) + ' out  → \$' + opusCost.toFixed(3));
@@ -124,6 +102,8 @@ if (delegatedTurns === 0 || savedUSD < 0.01) {
   console.log('');
   console.log('Or include \"use hydra\" in prompts that involve multi-file');
   console.log('exploration, codebase analysis, or routine verification.');
+  console.log('');
+  console.log('Full session cost and limits: /usage');
   console.log(bar);
   if (unknownModels && unknownModels.size > 0) {
     console.log('');
@@ -136,7 +116,6 @@ console.log('');
 console.log('🐉 Hydra Stats');
 console.log(bar);
 console.log('Session: ' + path.basename(sessionFile));
-console.log('Turns:   ' + totalTurns);
 console.log(bar);
 console.log('');
 console.log('🟢 Haiku  (' + stats.haiku.turns  + ' turns):  ' + fmt(stats.haiku.input  + stats.haiku.cache_create)  + ' in / ' + fmt(stats.haiku.output)  + ' out  → \$' + haikuCost.toFixed(3));
@@ -148,18 +127,12 @@ if (stats.fable.turns > 0) {
 console.log(bar);
 console.log('');
 console.log('Delegation rate:    ' + delegationRate.toFixed(1) + '% (' + delegatedTurns + '/' + totalTurns + ' turns)');
-
-if (useStrike) {
-  console.log('Was:                ' + DIM + STRIKE + '\$' + hypotheticalCost.toFixed(3) + STRIKE_OFF + RESET);
-  console.log('Now:                ' + BOLD + GREEN + '\$' + actualCost.toFixed(3) + RESET);
-} else {
-  console.log('Actual cost:        \$' + actualCost.toFixed(3));
-  console.log('All-Opus baseline:  \$' + hypotheticalCost.toFixed(3));
-}
+console.log('All-Opus baseline:  \$' + hypotheticalCost.toFixed(3));
 console.log(bar);
 console.log('💰 ' + GREEN + 'Saved:           \$' + savedUSD.toFixed(3) + ' (' + savedPct.toFixed(1) + '%)' + RESET);
 console.log(bar);
 console.log('');
+console.log('Full session cost and limits: /usage');
 console.log('Reads Claude Code session JSONL directly. No AI estimation.');
 if (unknownModels && unknownModels.size > 0) {
   console.log('');
@@ -175,7 +148,7 @@ Print the output exactly as the script emits. Do not summarize or reformat.
 
 ## Notes
 
-- `All-Opus baseline` (or `Was:`) is hypothetical cost if every turn had been the session's Opus generation.
+- `All-Opus baseline` is hypothetical cost if every turn had been the session's Opus generation.
 - Stats are session-scoped.
 - Cache-read and cache-write prices are per generation (see the table above), not a fixed share of input.
-- Strikethrough auto-detected from terminal env. Override: `HYDRA_STRIKETHROUGH=0` or `=1`.
+- Session cost, plan limits and activity are in Claude Code's built-in `/usage`. This command shows only Hydra's per-tier split and savings.

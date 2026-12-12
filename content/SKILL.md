@@ -308,9 +308,7 @@ enforced by Protocol 1; supplementary scout + anything).
 Rules:
 1. A wave completes when all agents in it return — no exceptions; never
    present results while any dispatched agent is still running
-2. Never use fire-and-forget or background dispatch: background agent
-   completion triggers an empty user turn in Claude Code, causing Claude to respond
-   to nothing. Every dispatched agent must be awaited.
+{{HYDRA_DISPATCH_RULE}}
 3. Never dispatch hydra-coder or hydra-analyst without awaiting the result —
    code changes always need verification, and diagnoses feed into fixes
 4. hydra-scribe runs in parallel with hydra-runner by default (not after)
@@ -360,8 +358,7 @@ For trivial edits the hook stays silent.
 
 ## Plan Mode Behavior
 
-During planning (before execution), Claude Code's built-in Explore agent is
-acceptable for quick codebase understanding. Once the plan is approved,
+{{HYDRA_PLAN_EXPLORE_RULE}} Once the plan is approved,
 dispatch Hydra agents where they pay off — don't force dispatch for trivial
 tasks. Plans may reference specific agents, e.g.:
 
