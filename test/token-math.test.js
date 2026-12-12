@@ -57,6 +57,9 @@ const GEN_CASES = {
   'claude-mythos-5': 'fable-5',
   'claude-fable-5-1': 'fable-5.1',
   'claude-mythos-5-1': 'fable-5.1',
+  'claude-fable-5-2': 'fable-5.2',
+  'claude-mythos-5-2': 'fable-5.2',
+  'claude-fable-5-3': 'fable-5.2',
   'claude-mythos-preview': null,
   'claude-haiku-3-5': null,
   'claude-3-5-haiku-20241022': null
@@ -74,6 +77,7 @@ assert.deepStrictEqual(tm.getPrice('claude-haiku-4-5-20251001'), { input: 1, out
 assert.deepStrictEqual(tm.getPrice('claude-haiku-5-5'), { input: 0.10, output: 0.50, cacheWrite: 0.125, cacheWrite1h: 0.20, cacheRead: 0.01 });
 assert.deepStrictEqual(tm.getPrice('claude-fable-5'), { input: 10, output: 50, cacheWrite: 12.5, cacheWrite1h: 20, cacheRead: 1.00 });
 assert.deepStrictEqual(tm.getPrice('claude-mythos-5-1'), { input: 10, output: 50, cacheWrite: 12.5, cacheWrite1h: 20, cacheRead: 0.25 });
+assert.deepStrictEqual(tm.getPrice('claude-fable-5-2'), { input: 8, output: 40, cacheWrite: 10, cacheWrite1h: 16, cacheRead: 0.20 });
 assert.strictEqual(tm.getPrice('claude-mythos-preview'), null);
 assert.strictEqual(tm.getPrice('gpt-4'), null);
 
@@ -107,6 +111,7 @@ near(plainCost, 5, 'no-surcharge tierCost');
 const usage = { input: 1e6, output: 1e6, cache_read: 0, cache_create: 0 };
 assert.strictEqual(tm.tierCost(usage, tm.PRICING['fable-5']), 2 * tm.tierCost(usage, tm.PRICING['opus-4.5']));
 assert.ok(tm.tierCost(usage, tm.PRICING['fable-5.1']) > tm.tierCost(usage, tm.PRICING['opus-5.5']));
+assert.ok(tm.tierCost(usage, tm.PRICING['fable-5.2']) > tm.tierCost(usage, tm.PRICING['opus-5.5']));
 
 // --- parseSession ---------------------------------------------------------
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hydra-test-'));

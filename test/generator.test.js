@@ -66,6 +66,9 @@ for (const f of claudeFiles.filter((x) => x.startsWith('agents/'))) {
   assert.ok(cap, `${f}: maxTurns present`);
   const expected = /^model: haiku$/m.test(fm) ? 25 : 50;
   assert.strictEqual(Number(cap[1]), expected, `${f}: maxTurns matches tier`);
+  assert.ok(new RegExp(`^effort: ${/^model: haiku$/m.test(fm) ? 'low' : 'medium'}$`, 'm').test(fm), `${f}: effort matches tier`);
+  const omit = ['agents/hydra-scout.md', 'agents/hydra-guard.md', 'agents/hydra-sentinel-scan.md'].includes(f);
+  assert.strictEqual(/^omitClaudeMd: true$/m.test(fm), omit, `${f}: omitClaudeMd only on scout/guard/sentinel-scan`);
 }
 
 // No unresolved generator tokens anywhere.
@@ -98,12 +101,28 @@ const claudeSkill = fs.readFileSync(path.join(claudeDist, 'SKILL.md'), 'utf8');
 assert.ok(!claudeSkill.includes('install.sh'), 'SKILL.md no longer references scripts/install.sh');
 assert.ok(claudeSkill.includes('npx hail-hydra-cc --global'), 'SKILL.md documents the npx install flow');
 
+// Claude-only SKILL.md rules: wait for background completions; no fork/Explore.
+assert.ok(claudeSkill.includes('EVERY completion'), 'claude: wait for every completion notification');
+assert.ok(claudeSkill.includes('automated events, not user input'), 'claude: notifications are not user input');
+assert.ok(claudeSkill.includes('hydra-* `subagent_type`'), 'claude: hydra-* over fork/Explore');
+assert.ok(!claudeSkill.includes('fire-and-forget') && !claudeSkill.includes('Explore agent is\nacceptable'), 'claude: stale rules gone');
+for (const f of [path.join(DIST, 'codex', 'skills', 'hydra', 'SKILL.md'), path.join(DIST, 'gemini', 'SKILL.md')]) {
+  const t = fs.readFileSync(f, 'utf8');
+  assert.ok(t.includes('2. Never use fire-and-forget or background dispatch') && t.includes('built-in Explore agent is\nacceptable'), `${f}: legacy rules kept`);
+  assert.ok(!t.includes('completion notification') && !t.includes('subagent_type'), `${f}: no Claude-only text`);
+}
+
 // Help screen: all 10 agents, host-neutral tier labels (no hardcoded models).
 const helpMd = fs.readFileSync(path.join(claudeDist, 'commands', 'hydra', 'help.md'), 'utf8');
 assert.strictEqual((helpMd.match(/[🟢🔵] hydra-/gu) || []).length, 10, 'help lists all 10 agents');
 assert.ok(helpMd.includes('hydra-sentinel-scan') && helpMd.includes('hydra-sentinel '), 'help lists the sentinel pair');
 assert.ok(helpMd.includes('(cheap tier)') && helpMd.includes('(mid tier)'), 'help uses tier labels');
 assert.ok(!/Haiku|Sonnet|Opus/.test(helpMd), 'help hardcodes no concrete model names');
+
+const statsMd = fs.readFileSync(path.join(claudeDist, 'commands', 'hydra', 'stats.md'), 'utf8');
+assert.ok(statsMd.includes('Full session cost and limits: /usage'), 'claude stats points to /usage');
+assert.ok(!statsMd.includes("'Actual cost:") && !statsMd.includes("'Turns:"), 'claude stats drops /usage duplicates');
+assert.ok(statsMd.includes('All-Opus baseline') && !statsMd.includes('STRIKETHROUGH'), 'claude stats keeps baseline, no strikethrough');
 
 // Every hook bundle parses and the token-math bundle exports the stable API.
 for (const f of hookJs) {
@@ -200,6 +219,25 @@ const slOut = spawnSync(process.execPath, [path.join(claudeDist, 'hooks', 'hydra
 assert.ok(slOut.includes('Opus'), 'statusline shows model');
 assert.ok(slOut.includes('42%'), 'statusline shows context pct');
 assert.ok(slOut.includes('$1.23'), 'statusline shows cost');
+
+// Statusline context warnings (isolated config dir + cwd so real settings don't leak).
+function slRun(ctx, version, extraEnv) {
+  const env = { ...tmpEnv, CLAUDE_CONFIG_DIR: scratch, ...extraEnv };
+  delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW; delete env.DISABLE_AUTO_COMPACT; delete env.DISABLE_COMPACT;
+  Object.assign(env, extraEnv);
+  return spawnSync(process.execPath, [path.join(claudeDist, 'hooks', 'hydra-statusline.js')], {
+    input: JSON.stringify({ version, model: { display_name: 'Opus', id: 'x' }, context_window: ctx,
+      workspace: { current_dir: scratch }, session_id: SID }),
+    env, encoding: 'utf8', timeout: 15000,
+  }).stdout;
+}
+assert.ok(slRun({ used_percentage: 80 }, '2.1.346').includes('Nearing auto-compact'), 'new CC 80% nearing');
+assert.ok(slRun({ used_percentage: 90 }, '2.1.346').includes('Compacting soon'), 'new CC 90% compacting');
+const slOld = slRun({ used_percentage: 16, total_input_tokens: 160000, context_window_size: 1000000 }, '2.1.300',
+  { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' });
+assert.ok(slOld.includes('80%') && slOld.includes('Nearing auto-compact'), 'old CC recomputes vs compact window');
+const slOff = slRun({ used_percentage: 90 }, '2.1.346', { DISABLE_AUTO_COMPACT: '1' });
+assert.ok(slOff.includes('Context nearly full') && !slOff.includes('Compacting'), 'auto-compact off wording');
 
 fs.rmSync(scratch, { recursive: true, force: true });
 

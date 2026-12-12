@@ -56,7 +56,7 @@ Run `/hydra:stats` at any point in a session. It shows what every tier actually 
 
 <img src="assets/readme/stats.svg" width="1200" height="420" alt="/hydra:stats output for a 38-turn sample session at current Claude prices: Haiku $0.018, Sonnet $0.167, Opus $0.236; actual cost $0.421 against a $1.301 all-Opus baseline, saving $0.880 (67.6%)." />
 
-<sub>Sample session priced at current Claude list prices (Haiku 5.5, Sonnet 5.5, Opus 5.5). Your numbers depend on how often Hydra is invoked.</sub>
+<sub>Sample session priced at current Claude list prices (Haiku 5.5, Sonnet 5.5, Opus 5.5). Your numbers depend on how often Hydra is invoked. On Claude Code the session total is left to <code>/usage</code>.</sub>
 
 ## Meet the ten heads
 
@@ -231,7 +231,7 @@ Ten commands, invoked as `/hydra:*` on Claude Code and Gemini CLI, or as `$hydra
 <ul>
 <li><code>/hydra:help</code>: Show all commands and agents</li>
 <li><code>/hydra:status</code>: Installed agents, version and update availability</li>
-<li><code>/hydra:stats</code>: Real token usage, delegation rate and savings, parsed from the CLI's own session logs</li>
+<li><code>/hydra:stats</code>: Real token usage, delegation rate and savings, parsed from the CLI's own session logs. On Claude Code, use <code>/usage</code> for full session cost and plan limits.</li>
 <li><code>/hydra:update</code>: Update Hydra to the latest version</li>
 </ul>
 </details>
@@ -314,6 +314,7 @@ A fair objection to any subagent framework: naive fan-out can cost **3 to 7× mo
 - **Bounded, task-scoped dispatch.** One agent per well-defined subtask, with only the context slice it needs. No wide swarm re-reading the repo in parallel.
 - **Cheap tiers do the token-heavy work.** The expensive model never pays frontier prices for exploration, test runs or doc writing.
 - **`maxTurns` caps on every agent.** A runaway agent stops at 25 turns (cheap tier) or 50 (mid tier) instead of burning tokens indefinitely.
+- **Right-sized effort on Claude Code.** Cheap-tier agents run at `low` effort and mid-tier at `medium`. The read-only scanners skip CLAUDE.md because the orchestrator's prompt carries their context. `CLAUDE_CODE_EFFORT_LEVEL` overrides.
 - **The codebase map replaces re-exploration.** Blast-radius lookups cost about 500 to 1,500 tokens instead of a 3,000 to 8,000-token grep sweep.
 - **Receipts, not claims.** `/hydra:stats` parses the CLI's own session logs. If dispatch overhead ever ate the savings, the number would show it.
 
@@ -638,11 +639,11 @@ Memory is automatic, project-scoped and persistent. It is stored as plain markdo
 🐉 │ Opus │ Ctx: 37% ████░░░░░░ │ $0.42 │ my-project
 ```
 
-It shows the current model, context usage with a color bar (green below 50%, yellow 50 to 79%, red 80% and above), the session cost and the working directory. From 70% context it adds a compaction warning:
+It shows the current model, context usage with a color bar (green below 50%, yellow 50 to 74%, red 75% and above), the session cost and the working directory. The percentage is relative to your auto-compact window (including one set with `/autocompact`). From 75% it adds a compaction warning, or "Context nearly full" at 85% if auto-compact is disabled:
 
 ```
-🐉 │ Opus │ Ctx: 73% ███████░░░ │ $1.87 │ my-project │ ⚠ Auto-compact at 85%
-🐉 │ Opus │ Ctx: 83% ████████░░ │ $3.14 │ my-project │ ⚠ Compacting soon!
+🐉 │ Opus │ Ctx: 78% ████████░░ │ $1.87 │ my-project │ ⚠ Nearing auto-compact
+🐉 │ Opus │ Ctx: 88% █████████░ │ $3.14 │ my-project │ ⚠ Compacting soon!
 ```
 
 If you already have a custom `statusLine`, the installer keeps yours and prints instructions for switching.

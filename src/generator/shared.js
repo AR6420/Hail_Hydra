@@ -41,4 +41,17 @@ function listMd(dir) {
   return fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort();
 }
 
-module.exports = { ROOT, CONTENT, DIST, VERSION, write, applyTokens, emitText, listMd };
+// Pre-2.6 SKILL.md text for hosts without Claude Code's background subagents
+// (Codex, Gemini). emit-claude.js overrides both. Applied before the host
+// rewrite, so 'Claude Code' still becomes the host name.
+const LEGACY_SKILL_TOKENS = {
+  HYDRA_DISPATCH_RULE:
+    '2. Never use fire-and-forget or background dispatch: background agent\n' +
+    '   completion triggers an empty user turn in Claude Code, causing Claude to respond\n' +
+    '   to nothing. Every dispatched agent must be awaited.',
+  HYDRA_PLAN_EXPLORE_RULE:
+    "During planning (before execution), Claude Code's built-in Explore agent is\n" +
+    'acceptable for quick codebase understanding.',
+};
+
+module.exports = { ROOT, CONTENT, DIST, VERSION, write, applyTokens, emitText, listMd, LEGACY_SKILL_TOKENS };

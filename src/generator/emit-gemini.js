@@ -18,13 +18,14 @@
 const fs = require('fs');
 const path = require('path');
 
-const { ROOT, CONTENT, DIST, write, applyTokens, listMd } = require('./shared');
+const { ROOT, CONTENT, DIST, write, applyTokens, listMd, LEGACY_SKILL_TOKENS } = require('./shared');
 const { bundleHook } = require('./bundle');
 
 // Shell expression for the installed hooks dir. GEMINI_CONFIG_DIR is a
 // hydra-specific courtesy (Gemini CLI defines no such env var natively).
 // Bash-shaped like the Claude value — see emit-claude.js.
 const TOKENS = {
+  ...LEGACY_SKILL_TOKENS,
   HYDRA_HOOKS_DIR_SH: '${GEMINI_CONFIG_DIR:-$HOME/.gemini}/hydra/hooks',
   // Full sentinel-done invocation. Gemini's run_shell_command uses PowerShell/
   // cmd on Windows, where bash `${VAR:-...}` / `/dev/null` / `|| true` all
