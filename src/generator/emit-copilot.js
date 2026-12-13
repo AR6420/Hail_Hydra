@@ -8,10 +8,12 @@ const { ROOT, CONTENT, DIST, VERSION, write, listMd } = require('./shared');
 // promo pricing excluded), preferring a model already in Hydra's own tiers (Claude haiku/sonnet, Codex
 // gpt-6-luna/sol — see emit-codex.js MODEL_MAP) when within 1.25x cost, else a fallback from another
 // provider. Source: github/docs data/tables/copilot/models-and-pricing.yml. GPT-6 Sol is categorized
-// Powerful, so it is not used as the mid fallback. Verified 2026-10-12 — re-verify each release.
+// Powerful, so it is not used as the mid fallback. Verified 2026-12-13 — re-verify each release.
+// IDs are inferred from display names in models-and-pricing.yml (the docs list no ID column); verify
+// with /model. Agent files omit `model:` for that reason and inherit the session model.
 const MODEL_MAP = {
   haiku: { tier: 'cheap', tierIsHint: true, models: ['claude-haiku-5.5', 'gpt-6-luna'] },
-  sonnet: { tier: 'mid', tierIsHint: true, models: ['claude-sonnet-5.5', 'gpt-5.6-terra'] },
+  sonnet: { tier: 'mid', tierIsHint: true, models: ['claude-sonnet-5.5', 'gpt-6.1-terra'] },
 };
 
 const CAPABILITIES = {
@@ -24,6 +26,41 @@ const CAPABILITIES = {
   WebSearch: 'search the public web',
   WebFetch: 'fetch public web pages',
 };
+
+// Copilot custom-agent tool aliases. No `agent` alias: workers must not delegate again.
+const AGENT_TOOLS = {
+  Read: 'read', Write: 'edit', Edit: 'edit', Bash: 'execute', Glob: 'search', Grep: 'search',
+  WebSearch: 'web', WebFetch: 'web',
+};
+const AGENT_BODY_LIMIT = 30000;
+
+function agentId(name) {
+  return 'hail-hydra-' + name.replace(/^hydra-/, '');
+}
+
+function agentDescription(frontmatter, name) {
+  const match = /^description:[ \t]*(>|\|)?[ \t]*(.*(?:\r?\n[ \t]+.*)*)/m.exec(frontmatter);
+  let text = !match ? `${name} role.` : match[2].replace(/\s+/g, ' ').trim().replace(/^["']|["']$/g, '');
+  text = text.replace(/^[^\x00-\x7F\s]+\s*/, '').replace(/\bClaude(?: Code)?\b/g, 'Copilot')
+    .replace(/\bUse proactively whenever\b/g, 'Use whenever');
+  if (text.length > 300) text = text.slice(0, 300).replace(/\s+\S*$/, '').replace(/[,;:\s]+$/, '') + '...';
+  return `Hail Hydra worker: ${text} Use only when dispatched by the /hail-hydra skill.`;
+}
+
+function renderAgent({ agent, body }) {
+  const text = [
+    '---',
+    `name: ${agent.id}`,
+    `description: ${JSON.stringify(agent.description)}`,
+    `tools: ${JSON.stringify(agent.tools)}`,
+    'user-invocable: false',
+    '---',
+    '',
+    body,
+  ].join('\n');
+  if (body.length >= AGENT_BODY_LIMIT) throw new Error(`Copilot agent ${agent.id} body exceeds ${AGENT_BODY_LIMIT} chars`);
+  return text;
+}
 
 function transformRole(text, fileName) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
@@ -40,6 +77,7 @@ function transformRole(text, fileName) {
   if (!tools.length || tools.some((tool) => !CAPABILITIES[tool])) {
     throw new Error(`Missing or unsupported tool capability in ${fileName}`);
   }
+  const agentTools = [...new Set(tools.map((tool) => AGENT_TOOLS[tool]))];
   const canResearch = tools.includes('WebSearch') || tools.includes('WebFetch');
 
   let body = text.slice(match[0].length);
@@ -83,7 +121,7 @@ function transformRole(text, fileName) {
     ...(tools.includes('Bash') ? [] : ['Do not execute shell commands.']),
     ...(tools.some((tool) => tool === 'Write' || tool === 'Edit') ? [] :
       ['Do not directly edit files. Any shell mutation must be explicitly authorized by the task.']),
-    'These are role instructions, not extra permissions or a sandbox.',
+    "Tool access follows this agent's tool list and the session permissions; it is not a sandbox.",
     'Follow the parent /hail-hydra invocation scope, budget and permissions.',
     'Report work beyond your assigned capability to the main agent; do not guess or approve release.',
     'Do not delegate again, start another CLI, or create persistent memories.',
@@ -96,7 +134,8 @@ function transformRole(text, fileName) {
     '',
   ].join('\n');
   return {
-    role: { name: name[1], ...tier, instructions: `references/${fileName}` },
+    role: { name: name[1], agent: agentId(name[1]), ...tier, instructions: `references/${fileName}` },
+    agent: { id: agentId(name[1]), description: agentDescription(match[1], name[1]), tools: agentTools },
     body: boundary + '\n' + body.trim() + '\n',
   };
 }
@@ -124,8 +163,9 @@ function emit() {
     path.join(CONTENT, 'agents'),
     path.join(CONTENT, 'copilot', 'agents'),
   ]);
-  for (const { role, body } of definitions) {
+  for (const { role, body, agent } of definitions) {
     write(path.join(out, role.instructions), body);
+    write(path.join(DIST, 'copilot', 'agents', `${agent.id}.agent.md`), renderAgent({ agent, body }));
   }
   write(path.join(out, 'references', 'roles.json'),
     JSON.stringify(definitions.map(({ role }) => role), null, 2) + '\n');
@@ -141,4 +181,4 @@ function emit() {
   write(path.join(out, 'VERSION'), VERSION + '\n');
 }
 
-module.exports = { id: 'copilot', emit, transformRole, loadRoles, MODEL_MAP };
+module.exports = { id: 'copilot', emit, transformRole, loadRoles, agentId, MODEL_MAP };

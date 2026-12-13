@@ -79,6 +79,8 @@ for (const f of tomlFiles) {
 // The stats command must target the installed gemini helper.
 const statsToml = fs.readFileSync(path.join(DIST, 'commands', 'hydra', 'stats.toml'), 'utf8');
 assert.ok(statsToml.includes("/.gemini/hydra/hooks/hydra-token-math.js').printReport()"), 'stats runs the installed helper');
+assert.ok(statsToml.includes('Antigravity'), 'stats notes mention the Antigravity CLI move');
+assert.ok(!statsToml.includes('On OAuth (Google account / Code Assist) plans'), 'old OAuth-as-generic-case wording gone');
 // Argument substitution: Gemini's token is {{args}}, and it must survive the
 // generator's own {{HYDRA_*}} token pass untouched.
 const guardToml = fs.readFileSync(path.join(DIST, 'commands', 'hydra', 'guard.toml'), 'utf8');
@@ -95,6 +97,8 @@ assert.ok(fragment.startsWith(MARKER_BEGIN), 'fragment starts with the BEGIN mar
 assert.ok(fragment.trimEnd().endsWith(MARKER_END), 'fragment ends with the END marker');
 // Path-agnostic pointer: a --local install has no ~/.gemini/hydra/SKILL.md.
 assert.ok(fragment.includes('`hydra/SKILL.md` under your Gemini config dir'), 'fragment full-protocol pointer is path-agnostic');
+assert.ok(fragment.includes('codebase_investigator') && fragment.includes('prefer the `hydra-*` heads'), 'fragment carries the built-in agents note');
+assert.ok(fragment.includes('/stats heatmap'), 'fragment mentions /stats heatmap');
 const skill = fs.readFileSync(path.join(DIST, 'SKILL.md'), 'utf8');
 for (const t of TRIGGERS) {
   assert.ok(fragment.includes(t), `fragment carries trigger token ${t} byte-exact`);
@@ -202,12 +206,23 @@ assert.strictEqual(tm.getTier('gemini-3.8-flash'), 'flash-3.8');
 assert.strictEqual(tm.getTier('gemini-3.7-flash'), 'flash-3.8', 'deprecated, routed to 3.8');
 assert.strictEqual(tm.getTier('gemini-2.5-flash-preview-tts'), null, 'tts → unknown');
 assert.strictEqual(tm.getTier('gemini-3.8-flash-live'), null, 'live → unknown');
-assert.deepStrictEqual(tm.DELEGATED_TIERS, ['flash-lite', 'flash-lite-3.1', 'flash-lite-3.5', 'flash', 'flash-3', 'flash-3.6', 'flash-3.8']);
+assert.deepStrictEqual(tm.DELEGATED_TIERS, ['flash-lite', 'flash-lite-3.1', 'flash-lite-3.5', 'flash', 'flash-3', 'flash-3.6', 'flash-3.8', 'hydrogen-4']);
 assert.strictEqual(MODEL_MAP.haiku, 'gemini-3.5-flash-lite');
 assert.strictEqual(MODEL_MAP.sonnet, 'gemini-3.8-flash');
 for (const m of Object.values(MODEL_MAP)) assert.ok(tm.getTier(m), `mapped worker model ${m} is priced`);
 assert.strictEqual(tm.PRICING.pro.proxyOf, 'gemini-3.1-pro-preview', 'pro tier carries the proxy note');
 assert.strictEqual(tm.getPrice('gemini-2.5-flash').input, 0.30);
+// Gemini 4 tiers (argon is deprecated and billed as carbon).
+assert.strictEqual(tm.getTier('gemini-4-hydrogen'), 'hydrogen-4');
+assert.strictEqual(tm.getTier('gemini-4-neon'), 'neon-4');
+assert.strictEqual(tm.getTier('gemini-4-carbon'), 'carbon-4');
+assert.strictEqual(tm.getTier('gemini-4-carbon-preview'), 'carbon-4');
+assert.strictEqual(tm.getTier('gemini-4-argon'), 'carbon-4');
+assert.strictEqual(tm.getTier('gemini-4-pro'), null);
+assert.deepStrictEqual(tm.getPrice('gemini-4-hydrogen'), { input: 1.50, output: 7.50, cacheRead: 0.075 });
+assert.deepStrictEqual(tm.getPrice('gemini-4-neon'), { input: 3.00, output: 15.00, cacheRead: 0.15 });
+assert.deepStrictEqual(tm.getPrice('gemini-4-carbon'), { input: 4.00, output: 20.00, cacheRead: 0.20 });
+assert.deepStrictEqual(tm.getPrice('gemini-4-argon'), tm.getPrice('gemini-4-carbon'));
 
 // Fixture config dir: registry-resolved project with main + subagent logs.
 const gdir = path.join(scratch, 'gemini-config');
@@ -271,6 +286,32 @@ const report = tm.formatReport(summary);
 assert.ok(report.includes('Delegation rate:    50.0%'), 'report shows delegation rate');
 assert.ok(report.includes('requests: 4'), 'report shows request count');
 assert.ok(report.includes('oauth-personal'), 'report surfaces OAuth request framing');
+assert.ok(report.includes('Antigravity'), 'oauth-personal report mentions the Antigravity move');
+assert.ok(report.includes('/stats heatmap'), 'report points at /stats heatmap');
+assert.ok(!report.includes('Baseline is 3.1-Pro priced'), 'no baseline caveat without Gemini 4 main turns');
+
+// Gemini 4 carbon turn → priced at carbon, baseline caveat shown.
+{
+  const g4 = path.join(scratch, 'g4-session.jsonl');
+  fs.writeFileSync(g4, [
+    JSON.stringify({ sessionId: 'g4', kind: 'main' }),
+    gRow('gemini-4-carbon', { input: 1000000, output: 100000, cached: 0, thoughts: 0, tool: 0 }),
+  ].join('\n'));
+  const p4 = tm.parseSession(g4);
+  assert.strictEqual(p4.stats['carbon-4'].turns, 1);
+  const r4 = tm.formatReport({ ...summary, stats: { ...summary.stats, 'carbon-4': { ...summary.stats['carbon-4'], turns: 1 } }, costs: { ...summary.costs, 'carbon-4': 6 } });
+  assert.ok(r4.includes('Carbon 4') && r4.includes('Baseline is 3.1-Pro priced'), 'carbon-4 turn → label + baseline caveat');
+}
+
+// A top-level kind:'subagent' file with the newest mtime must not be picked as main.
+{
+  const sub = path.join(chats, 'session-2026-08-10T11-00-bbbb2222.jsonl');
+  fs.writeFileSync(sub, JSON.stringify({ sessionId: 'sub-top', kind: 'subagent' }) + '\n');
+  const future = new Date(Date.now() + 60000);
+  fs.utimesSync(sub, future, future);
+  assert.ok(tm.findActiveSessionFile().endsWith('session-2026-08-10T10-00-aaaa1111.jsonl'), 'subagent top-level file skipped');
+  fs.rmSync(sub);
+}
 
 // End-to-end: direct execution prints the report (argv main guard).
 const rr = spawnSync(process.execPath, [path.join(DIST, 'hooks', 'hydra-token-math.js')], {
@@ -343,6 +384,11 @@ assert.strictEqual(hydraAfterTool.matcher, 'write_file|replace', 'AfterTool matc
 assert.strictEqual(settings.hooks.SessionStart.length, 1);
 assert.strictEqual(settings.hooks.SessionStart[0].matcher, 'startup', 'SessionStart matcher per G25');
 assert.strictEqual(settings.hooks.Notification.length, 1);
+assert.strictEqual(hydraAfterTool.hooks[0].timeout, 10000, 'auto-guard timeout');
+assert.strictEqual(settings.hooks.SessionStart[0].hooks[0].timeout, 10000, 'check-update timeout');
+assert.strictEqual(settings.hooks.Notification[0].hooks[0].timeout, 5000, 'notify timeout');
+assert.ok(!('timeout' in settings.hooks.AfterTool.find((e) => e.hooks[0].name === 'my-hook').hooks[0]), 'non-hydra hook untouched');
+assert.ok(host.postInstallNotes().some((l) => l.includes('Antigravity')), 'postInstallNotes mention Antigravity');
 const cmd1 = hydraAfterTool.hooks[0].command;
 assert.ok(cmd1.includes('hydra-auto-guard.js'), 'command points at the installed hook');
 

@@ -86,7 +86,7 @@ Run `/hydra:stats` at any point in a session. It shows what every tier actually 
 | Claude Code | Haiku | Sonnet | your main model (Opus) |
 | Gemini CLI | `gemini-3.5-flash-lite` | `gemini-3.8-flash` | your main model |
 | Codex CLI | `gpt-6-luna` (low effort) | `gpt-6-sol` (medium effort) | your main model |
-| GitHub Copilot CLI | `claude-haiku-5.5`, then `gpt-6-luna` | `claude-sonnet-5.5`, then `gpt-5.6-terra` | your selected model |
+| GitHub Copilot CLI | `claude-haiku-5.5`, then `gpt-6-luna` | `claude-sonnet-5.5`, then `gpt-6.1-terra` | your selected model |
 
 </details>
 
@@ -209,7 +209,7 @@ Hydra applies the same idea at the **task level**. Cheap and mid-tier heads draf
 
 | Speculative decoding concept | Hydra equivalent |
 |:-----------------------------|:-----------------|
-| Target model (large) | 🧠 The orchestrator (Opus / Gemini Pro / GPT-6.1 Sol) |
+| Target model (large) | 🧠 The orchestrator (Opus / Gemini Pro / GPT-6.3 Astra) |
 | Draft model (small) | 🟢🔵 The cheap and mid-tier heads |
 | Draft K tokens | Heads draft the full task output |
 | Parallel verification | The orchestrator glances at the output |
@@ -231,7 +231,7 @@ Ten commands, invoked as `/hydra:*` on Claude Code and Gemini CLI, or as `$hydra
 <ul>
 <li><code>/hydra:help</code>: Show all commands and agents</li>
 <li><code>/hydra:status</code>: Installed agents, version and update availability</li>
-<li><code>/hydra:stats</code>: Real token usage, delegation rate and savings, parsed from the CLI's own session logs. On Claude Code, use <code>/usage</code> for full session cost and plan limits.</li>
+<li><code>/hydra:stats</code>: Real token usage, delegation rate and savings, parsed from the CLI's own session logs. On Claude Code this includes subagent transcripts. On Claude Code, use <code>/usage</code> for full session cost and plan limits.</li>
 <li><code>/hydra:update</code>: Update Hydra to the latest version</li>
 </ul>
 </details>
@@ -292,7 +292,7 @@ Prices are Haiku 5.5, Sonnet 5.5 and Opus 5.5 (verified 2026-10). Blended input 
 
 Per-dispatch savings of **about 50% or more** are typical for Hydra-invoked work. Session-level savings depend on how often Hydra is invoked. Run `/hydra:stats` for your real numbers.
 
-On Gemini CLI and Codex CLI the same routing applies against that host's own frontier model. Flash-tier heads are measured against an all-Gemini-Pro baseline. Luna and Sol heads are measured against the session's main GPT model (default GPT-6.1 Sol).
+On Gemini CLI and Codex CLI the same routing applies against that host's own frontier model. Flash-tier heads are measured against an all-Gemini-Pro baseline. Luna and Sol heads are measured against the session's main GPT model (default GPT-6.3 Astra).
 
 | Metric | Without Hydra | With Hydra |
 |:-------|:--------------|:-----------|
@@ -349,7 +349,7 @@ The interactive installer lets you pick your CLIs and scope. It deploys the agen
 |:-----|:------------|:--------------|
 | **Claude Code** | `/hydra:help`, `/hydra:stats`, … | Restart Claude Code. The status line and hooks are registered in `~/.claude/settings.json`. |
 | **Gemini CLI** | `/hydra:help`, `/hydra:stats`, … | Restart Gemini CLI or run `/commands reload`. |
-| **Codex CLI** | `$hydra-help`, `$hydra-stats`, … | **Required once:** run `/hooks` inside Codex to trust the Hydra hooks. They stay inert until then. |
+| **Codex CLI** | `$hydra-help`, `$hydra-stats`, … | **Required once:** run `/hooks` inside Codex to trust the Hydra hooks. They stay inert until then. Run it again after upgrading to 2.6.1 (the auto-guard matcher changed). |
 | **GitHub Copilot CLI** | `/hail-hydra <task>` | Run `/skills reload` in the same session. |
 
 <details>
@@ -421,12 +421,13 @@ Then, **inside the same Copilot session**:
 | Tier | Roles | models[0] | fallback | $/1M in/out |
 |---|---|---|---|---|
 | cheap | git, guard, preflight, runner, scout, scribe, sentinel-scan | `claude-haiku-5.5` | `gpt-6-luna` | 0.10/0.50 · 0.10/0.50 |
-| mid | analyst, coder, sentinel, architect, researcher | `claude-sonnet-5.5` | `gpt-5.6-terra` | 2.00/10.00 · 2.00/12.00 |
+| mid | analyst, coder, sentinel, architect, researcher | `claude-sonnet-5.5` | `gpt-6.1-terra` | 2.00/10.00 · 2.00/12.00 |
 
 - **Modes:** `/hail-hydra --mode <turbo|balanced|economy> <goal>` (default `balanced`). Turbo puts speed first and costs more. Ceilings are instruction-level heuristics bounded by your Copilot plan's concurrency, not a scheduler guarantee.
 - **Quality:** substantial changes get an automatic in-task review via native `code-review` and `security-review` before completion is reported.
 - **Continuity:** treat a `/model` switch like a compaction boundary. Write the session ledger before an anticipated switch, and read it back before the next dispatch or decision.
-- **Hooks are deferred** until upstream hook reliability bugs are fixed: copilot-cli issues [#4520](https://github.com/github/copilot-cli/issues/4520), [#1730](https://github.com/github/copilot-cli/issues/1730), [#2201](https://github.com/github/copilot-cli/issues/2201), [#4001](https://github.com/github/copilot-cli/issues/4001) and [#4549](https://github.com/github/copilot-cli/issues/4549). For now, quality gates and `--notify` run in-task or manually.
+- **Hooks:** Hail Hydra does not install Copilot hooks; quality gates and `--notify` run in-task or manually.
+- **Custom agents:** the install also writes `hail-hydra-<role>` custom agents (`user-invocable: false`, inheriting the session model) to the Copilot agents directory. Uninstall removes only the ones Hydra recorded.
 
 > **`.claude/` collision:** Copilot also loads a project's `.claude/skills/` and `.claude/agents/`. A repo-local Claude Code Hydra install (`.claude/skills/hydra/`, auto-activating, plus `.claude/agents/hydra-*.md`) will also be visible inside Copilot. In repos where you use `/hail-hydra`, install Claude Hydra globally or remove the local copy.
 

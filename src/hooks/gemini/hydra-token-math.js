@@ -49,9 +49,12 @@ const PRICING = {
   'flash-3.8':      { input: 0.75, output: 3.75,  cacheRead: 0.075 },
   'pro-2.5':        { input: 1.25, output: 10.00, cacheRead: 0.125 },
   'pro':            { input: 2.00, output: 12.00, cacheRead: 0.20, proxyOf: 'gemini-3.1-pro-preview' },
+  'hydrogen-4':     { input: 1.50, output: 7.50,  cacheRead: 0.075 },
+  'neon-4':         { input: 3.00, output: 15.00, cacheRead: 0.15 },
+  'carbon-4':       { input: 4.00, output: 20.00, cacheRead: 0.20 },
 };
 
-const DELEGATED_TIERS = ['flash-lite', 'flash-lite-3.1', 'flash-lite-3.5', 'flash', 'flash-3', 'flash-3.6', 'flash-3.8'];
+const DELEGATED_TIERS = ['flash-lite', 'flash-lite-3.1', 'flash-lite-3.5', 'flash', 'flash-3', 'flash-3.6', 'flash-3.8', 'hydrogen-4'];
 const TIERS = Object.keys(PRICING);
 const BASELINE_TIER = 'pro';
 
@@ -74,6 +77,10 @@ const MODEL_TIERS = {
   'gemini-2.5-pro':        'pro-2.5',
   'gemini-3-pro':          'pro',
   'gemini-3.1-pro':        'pro',
+  'gemini-4-hydrogen':     'hydrogen-4',
+  'gemini-4-neon':         'neon-4',
+  'gemini-4-carbon':       'carbon-4',
+  'gemini-4-argon':        'carbon-4',     // deprecated, routed to carbon from 2026-12-15
 };
 
 function getTier(model) {
@@ -131,7 +138,16 @@ function resolveProjectId(cwd) {
 }
 
 // Newest-mtime top-level session-*.jsonl in tmp/<id>/chats/ (subagent
-// transcripts live in SUBdirectories and are attached separately).
+// transcripts live in SUBdirectories and are attached separately). Top-level
+// files whose line-1 metadata says kind:'subagent' are skipped.
+function isMain(p) {
+  try {
+    return JSON.parse(fs.readFileSync(p, 'utf8').split('\n', 1)[0]).kind !== 'subagent';
+  } catch (e) {
+    return true;
+  }
+}
+
 function findActiveSessionFile() {
   try {
     const id = resolveProjectId(process.cwd());
@@ -141,6 +157,7 @@ function findActiveSessionFile() {
       .filter((f) => f.endsWith('.jsonl'))
       .map((f) => path.join(chats, f))
       .filter((p) => fs.statSync(p).isFile())
+      .filter(isMain)
       .map((p) => ({ p, m: fs.statSync(p).mtimeMs }))
       .sort((a, b) => b.m - a.m);
     return files.length > 0 ? files[0].p : null;
@@ -275,6 +292,9 @@ const TIER_LABELS = {
   'flash-3.8':      '🔵 Flash 3.8 ',
   'pro-2.5':        '🟣 Pro 2.5   ',
   'pro':            '🟣 Pro       ',
+  'hydrogen-4':     '🟢 Hydrogen 4 ',
+  'neon-4':         '🟣 Neon 4     ',
+  'carbon-4':       '🟣 Carbon 4   ',
 };
 
 function formatReport(summary) {
@@ -316,10 +336,17 @@ function formatReport(summary) {
   out.push(bar);
   out.push('💰 Saved:           $' + summary.savedUSD.toFixed(3) + ' (' + summary.savedPct.toFixed(1) + '%)');
   out.push(bar);
+  if (summary.stats['neon-4'].turns + summary.stats['carbon-4'].turns > 0) {
+    out.push('Baseline is 3.1-Pro priced; Gemini 4 main turns bill above it.');
+  }
   if (summary.authType && String(summary.authType).startsWith('oauth')) {
     out.push('');
-    out.push('Auth: ' + summary.authType + ' — OAuth quotas meter REQUESTS/day,');
+    out.push('Auth: ' + summary.authType + ' — Code Assist / OAuth quotas meter REQUESTS/day,');
     out.push('not token dollars. This session used ' + summary.requests + ' request(s).');
+    if (summary.authType === 'oauth-personal') {
+      out.push('Free and Google One accounts moved to Antigravity CLI on 2026-06-18;');
+      out.push('this report covers Gemini CLI sessions only.');
+    }
   }
   if (summary.unknownModels && summary.unknownModels.size > 0) {
     out.push('');
@@ -327,6 +354,7 @@ function formatReport(summary) {
   }
   out.push('');
   out.push('Reads Gemini CLI session JSONL directly. No AI estimation.');
+  out.push('Daily trend: /stats heatmap (newer Gemini CLI versions).');
   return out.join('\n');
 }
 

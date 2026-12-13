@@ -2,8 +2,10 @@
 
 // Codex CLI emitter — dist/codex/ payload:
 //   agents/hydra-*.toml        C1/C2 TOML agents (name/description/
-//                              developer_instructions; model tier map; NEVER
-//                              sandbox_mode="inherit" — omit to inherit)
+//                              developer_instructions; model tier map; no
+//                              sandbox_mode/approval_policy/model_provider/
+//                              mcp_servers — Codex ignores them in agent
+//                              files, they inherit the parent session)
 //   skills/hydra-<cmd>/SKILL.md  10 commands as user skills, invoked
 //                              `$hydra-<cmd>` (C12 — /hydra:* namespacing is
 //                              impossible on Codex)
@@ -86,7 +88,7 @@ const REWRITES = [
   ['causing Claude to respond', 'causing the model to respond'],
   // Codex skills have no argument substitution.
   ['$ARGUMENTS', 'the files or paths the user named after the trigger'],
-  // Codex has no statusline: sentinel state is just tracking state, and
+  // Hydra does not integrate with Codex's customizable statusline: sentinel state is just tracking state, and
   // updates surface via the SessionStart hook's session message.
   ['flag file used by the statusline indicator', 'tracking flag file'],
   ['This clears the "⚠ Sentinel pending" warning from the status bar.',
@@ -152,7 +154,6 @@ function transformAgent(text, fileName) {
   const description = descLines.join(' ').replace(/\s+/g, ' ').trim();
   const canWrite = tools.some((t) => WRITE_TOOLS.includes(t));
   const canShell = tools.includes('Bash');
-  const readOnly = !canWrite && !canShell; // no Write/Edit/Bash → sandboxable
 
   // C3: no per-agent tools key exists — state intended limits in prose.
   const restrictions = [
@@ -161,7 +162,8 @@ function transformAgent(text, fileName) {
     '',
     `Codex cannot enforce per-agent tool limits, so treat this as a hard rule: this agent is intended to use only ${tools.join(', ')} (Claude-tool vocabulary).` +
       (canWrite ? '' : ' Never create or modify files.') +
-      (canShell ? '' : ' Never run shell commands.'),
+      (canShell ? '' : ' Never run shell commands.') +
+      (canWrite || canShell ? '' : " This agent inherits the parent session's sandbox (Codex agent files cannot set it), so the read-only limit is a prose rule: do not attempt edits or commands."),
     '',
   ].join('\n');
 
@@ -176,9 +178,6 @@ function transformAgent(text, fileName) {
     `model = ${JSON.stringify(tier.model)}`,
   ];
   if (tier.effort) lines.push(`model_reasoning_effort = ${JSON.stringify(tier.effort)}`);
-  // sandbox_mode: read-only ONLY when the tool list proves it; NEVER "inherit"
-  // (invalid — C2 refutation). Inheriting = omitting the key entirely.
-  if (readOnly) lines.push('sandbox_mode = "read-only"');
   lines.push(`developer_instructions = '''`, instructions, `'''`, '');
   return lines.join('\n');
 }
@@ -237,8 +236,9 @@ app-server sessions) do not emit token counts.
 ## Notes
 
 - Baseline is the session's main (most-used non-delegated) model, default
-  gpt-6.1-sol; delegated models are gpt-6-luna, gpt-6-sol, gpt-5.6-luna and
+  gpt-6.3-astra; delegated models are gpt-6-luna, gpt-6-sol, gpt-5.6-luna and
   gpt-5.6-terra.
+- Subagent (thread_spawn) rollouts of the session are included.
 - Cost formula: (input − cached) × in-price + cached × cache-price + output ×
   out-price. Reasoning tokens are a subset of output; cached a subset of input.
 - Models without a published price (e.g. gpt-5.3-codex-spark) are listed as
@@ -312,6 +312,8 @@ function emit() {
     '- Full protocol: `~/.agents/skills/hydra/SKILL.md` — read it when you need the complete Hydra playbook.',
     '- Hydra commands are skills invoked with a $ trigger: `$hydra-help`, `$hydra-stats`, `$hydra-guard`, ...',
     '- Agents are TOML definitions in `~/.codex/agents/`; delegation is description-driven.',
+    '- Hooks need one-time trust: run `/hooks` in Codex (re-run after upgrades). Use `/subagents` to inspect running agent threads.',
+    '- Optional: set `agents.default_subagent_model` / `agents.default_subagent_reasoning_effort` in config.toml for spawned agents that name no model; Hydra agents pin their own.',
     MARKER_END,
     '',
   ].join('\n');
@@ -331,7 +333,7 @@ function emit() {
   write(path.join(out, 'hooks-fragment.json'), JSON.stringify({
     hooks: {
       PostToolUse: [
-        { matcher: 'Write|Edit|MultiEdit', hooks: [handler('hydra-auto-guard.js')] },
+        { matcher: 'apply_patch|Write|Edit|MultiEdit', hooks: [handler('hydra-auto-guard.js')] },
       ],
       SessionStart: [
         { hooks: [handler('hydra-check-update.js')] },
@@ -355,7 +357,9 @@ function emit() {
     if (/\{\{HYDRA_[A-Z0-9_]+\}\}/.test(text)) throw new Error(`Unresolved token in ${file}`);
     if (text.includes('.claude')) throw new Error(`Unrewritten .claude path in ${file}`);
     if (text.includes('$ARGUMENTS')) throw new Error(`Unrewritten $ARGUMENTS in ${file}`);
-    if (text.includes('sandbox_mode = "inherit"')) throw new Error(`Invalid sandbox_mode="inherit" in ${file}`);
+    if (file.endsWith('.toml') && /^\s*(sandbox_mode|approval_policy|model_provider)\s*=|^\[mcp_servers/m.test(text)) {
+      throw new Error(`Unsupported inherit-only key in agent TOML ${file}`);
+    }
   }
   for (const file of ['AGENTS-fragment.md', path.join('skills', 'hydra', 'SKILL.md')]) {
     const text = fs.readFileSync(path.join(out, file), 'utf8');

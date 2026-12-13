@@ -596,7 +596,7 @@ module.exports = {
     if (!writeContextBlock({ configDirOverride, log })) anyFailed = true;
     mutateConfigToml({ configDirOverride, log });
 
-    return { anyFailed, statusLineConfigured: false }; // Codex has no statusline
+    return { anyFailed, statusLineConfigured: false }; // Hydra does not integrate with Codex's customizable statusline
   },
 
   uninstallTargets(configDirOverride, version) {
@@ -650,6 +650,8 @@ module.exports = {
     return [
       'REQUIRED: run /hooks inside Codex once to review and trust the Hydra hooks (they stay inert until then).',
       'Commands are skills invoked with a $ trigger: $hydra-help, $hydra-stats, $hydra-guard, $hydra-status, ...',
+      'After upgrading, re-run /hooks: changed hook definitions must be re-trusted.',
+      'Use /subagents inside Codex to switch between and inspect running Hydra agent threads.',
       'Restart Codex CLI to pick up the new agents and skills.',
     ];
   },

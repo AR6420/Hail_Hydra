@@ -32,11 +32,17 @@
 //   - pricing: PRICING is keyed by exact model id (current OpenAI list
 //     prices, USD/1M). Ids are normalized by stripping a dated suffix
 //     (-2026-09-01 / -20260901) and applying ALIASES; newer GPT-6 point
-//     releases (gpt-6.N-luna|sol|astra) price at the newest known model in
-//     that line. Anything else (gpt-5.3-codex-spark, codex-mini, retired
-//     gpt-5.4*) is reported as unknown/uncounted, never guessed.
+//     releases (gpt-6.N-luna|sol|terra|astra) price at the newest known model
+//     in that line. Anything else (gpt-5.3-codex-spark, codex-mini,
+//     codex-auto-review, *-pro) is reported as unknown/uncounted, never
+//     guessed. Long-context (>272K input) price bands are not modeled.
 //     Baseline = the session's most-used non-delegated model (default
-//     gpt-6.1-sol, the Codex CLI default); delegated = DELEGATED_TIERS.
+//     gpt-6.3-astra, the Codex CLI default); delegated = DELEGATED_TIERS.
+//   - subagents: each spawned agent is its OWN rollout file (session_meta has
+//     parent_thread_id and source.subagent.thread_spawn). parseSession adds
+//     the thread_spawn descendants of the parent rollout, each with fresh
+//     cumulative counters; findActiveSessionFile never returns a child.
+//     Guardian (source.subagent.other) rollouts are excluded.
 //
 // Cost formula (C17/C21), realized through lib tierCost with explicit
 // cacheRead prices (stats.input already excludes cached tokens):
@@ -49,24 +55,32 @@ const os = require('os');
 const { tierCost, emptyStats, makeSummary } = require('../../lib/token-math-core');
 
 const PRICING = {
+  'gpt-6.3-astra': { input: 8.00,  output: 40.00, cacheRead: 0.40 },
+  'gpt-6.2-astra': { input: 8.00,  output: 40.00, cacheRead: 0.40 },
   'gpt-6-astra':   { input: 10.00, output: 50.00, cacheRead: 1.00 },
+  'gpt-6.2-sol':   { input: 2.00,  output: 10.00, cacheRead: 0.10 },
   'gpt-6.1-sol':   { input: 2.00,  output: 10.00, cacheRead: 0.10 },
   'gpt-6-sol':     { input: 2.00,  output: 10.00, cacheRead: 0.20 },
+  'gpt-6.1-terra': { input: 1.00,  output: 5.00,  cacheRead: 0.05 },
   'gpt-6-luna':    { input: 0.10,  output: 0.50,  cacheRead: 0.01 },
-  'gpt-5.6-sol':   { input: 4.00,  output: 20.00, cacheRead: 0.40 },
+  'gpt-5.6-sol':   { input: 5.00,  output: 30.00, cacheRead: 0.50 },
   'gpt-5.6-terra': { input: 2.00,  output: 12.00, cacheRead: 0.20 },
   'gpt-5.6-luna':  { input: 0.20,  output: 1.20,  cacheRead: 0.02 },
   'gpt-5.5':       { input: 5.00,  output: 30.00, cacheRead: 0.50 },
+  'gpt-5.4':       { input: 2.50,  output: 15.00, cacheRead: 0.25 },
+  'gpt-5.4-mini':  { input: 0.75,  output: 4.50,  cacheRead: 0.075 },
+  'gpt-5.4-nano':  { input: 0.20,  output: 1.25,  cacheRead: 0.02 },
   'gpt-5.3-codex': { input: 1.75,  output: 14.00, cacheRead: 0.175 },
+  'gpt-5.2':       { input: 1.75,  output: 14.00, cacheRead: 0.175 },
 };
 
 const ALIASES = { 'gpt-5.6': 'gpt-5.6-sol' };
 // Newest known model per GPT-6 line — unlisted point releases price here.
-const GPT6_LATEST = { sol: 'gpt-6.1-sol', luna: 'gpt-6-luna', astra: 'gpt-6-astra' };
+const GPT6_LATEST = { sol: 'gpt-6.2-sol', terra: 'gpt-6.1-terra', luna: 'gpt-6-luna', astra: 'gpt-6.3-astra' };
 
 const DELEGATED_TIERS = ['gpt-6-luna', 'gpt-6-sol', 'gpt-5.6-luna', 'gpt-5.6-terra'];
 const TIERS = Object.keys(PRICING);
-const DEFAULT_BASELINE = 'gpt-6.1-sol';
+const DEFAULT_BASELINE = 'gpt-6.3-astra';
 
 // Model id → PRICING key, or null when unpriced. Name kept for API stability.
 function getTier(model) {
@@ -74,7 +88,7 @@ function getTier(model) {
   let id = model.replace(/-(\d{4}-\d{2}-\d{2}|\d{8})$/, '');
   id = ALIASES[id] || id;
   if (PRICING[id]) return id;
-  const m = /^gpt-6\.(\d+)-(luna|sol|astra)$/.exec(id);
+  const m = /^gpt-6\.(\d+)-(luna|sol|terra|astra)$/.exec(id);
   return m ? GPT6_LATEST[m[2]] : null;
 }
 
@@ -123,14 +137,23 @@ function readFirstLine(file) {
   }
 }
 
-function sessionCwd(file) {
+// Parsed session_meta payload from line 1, or null.
+function sessionMeta(file) {
   try {
     const meta = JSON.parse(readFirstLine(file));
-    if (meta && meta.type === 'session_meta' && meta.payload && meta.payload.cwd) {
-      return meta.payload.cwd;
-    }
+    if (meta && meta.type === 'session_meta' && meta.payload) return meta.payload;
   } catch (e) { /* malformed line 1 */ }
   return null;
+}
+
+function sessionCwd(file) {
+  const p = sessionMeta(file);
+  return (p && p.cwd) || null;
+}
+
+// Any spawned-agent rollout (thread_spawn, guardian, ...) — never a main session.
+function isChild(p) {
+  return !!(p && (p.parent_thread_id || (p.source && typeof p.source === 'object' && p.source.subagent)));
 }
 
 // Newest rollout whose session_meta cwd matches the working directory.
@@ -148,8 +171,9 @@ function findActiveSessionFile(cwd = process.cwd()) {
         const dayDir = path.join(root, year, month, day);
         for (const f of listDesc(dayDir).filter((n) => n.endsWith('.jsonl'))) {
           const file = path.join(dayDir, f);
-          const scwd = sessionCwd(file);
-          if (scwd && normalizePath(scwd) === norm) return file;
+          const meta = sessionMeta(file);
+          if (isChild(meta)) continue; // subagent rollouts share the parent's cwd
+          if (meta && meta.cwd && normalizePath(meta.cwd) === norm) return file;
         }
       }
     }
@@ -157,17 +181,54 @@ function findActiveSessionFile(cwd = process.cwd()) {
   return null;
 }
 
+// thread_spawn descendants of a parent rollout (guardian/"other" excluded).
+// Children are written at or after the parent's start, so walk the date tree
+// ascending from the parent's day; ids are collected in that order, which puts
+// a parent before its own children (grandchildren link via the id set).
+// First-line reads only.
+function findChildSessionFiles(parentFile) {
+  const parent = sessionMeta(parentFile);
+  if (!parent || !parent.id) return [];
+  const dayDir = path.dirname(parentFile);
+  const monthDir = path.dirname(dayDir);
+  const yearDir = path.dirname(monthDir);
+  const root = path.dirname(yearDir);
+  const pDay = path.basename(dayDir), pMonth = path.basename(monthDir), pYear = path.basename(yearDir);
+  const pName = path.basename(parentFile);
+  const list = (dir) => {
+    try { return fs.readdirSync(dir).sort(); } catch (e) { return []; }
+  };
+  const ids = new Set([parent.id]);
+  const out = [];
+  for (const year of list(root)) {
+    if (year < pYear) continue;
+    for (const month of list(path.join(root, year))) {
+      if (year === pYear && month < pMonth) continue;
+      for (const day of list(path.join(root, year, month))) {
+        if (year === pYear && month === pMonth && day < pDay) continue;
+        const dir = path.join(root, year, month, day);
+        const sameDay = year === pYear && month === pMonth && day === pDay;
+        for (const f of list(dir)) {
+          if (!f.endsWith('.jsonl') || f === pName || (sameDay && f < pName)) continue;
+          const file = path.join(dir, f);
+          const p = sessionMeta(file);
+          const spawn = p && p.source && p.source.subagent && p.source.subagent.thread_spawn;
+          if (!spawn || !p.id || !ids.has(p.parent_thread_id)) continue;
+          ids.add(p.id);
+          out.push(file);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 // ── Parsing (C16/C17) ───────────────────────────────────────────────────────
 
-// Parse ONE rollout file. Model attribution = nearest preceding turn_context.
-// Returns per-tier stats plus row counters so callers can distinguish
-// "no token rows at all" from "token rows present but info always null".
-function parseSession(sessionFile) {
-  const stats = emptyStats(TIERS);
-  const unknownModels = new Set();
-  let totalTurns = 0;
-  let tokenRows = 0; // token_count rows seen
-  let usageRows = 0; // rows that contributed usage (non-null info, non-zero delta)
+// Parse ONE rollout file into acc. Model attribution = nearest preceding
+// turn_context; cumulative counters (prev) are per file/thread.
+function parseOne(sessionFile, acc) {
+  const { stats, unknownModels } = acc;
   let currentModel = null;
   let prev = null;   // last cumulative total_token_usage snapshot
 
@@ -183,7 +244,7 @@ function parseSession(sessionFile) {
       }
       if (obj.type !== 'event_msg' || !obj.payload || obj.payload.type !== 'token_count') continue;
 
-      tokenRows += 1;
+      acc.tokenRows += 1;
       const info = obj.payload.info;
       if (!info) continue; // C17: info:null rows carry no usage
 
@@ -219,7 +280,7 @@ function parseSession(sessionFile) {
 
       if (dIn + dOut === 0) continue; // repeat/no-op row — nothing billed
 
-      usageRows += 1;
+      acc.usageRows += 1;
       const tier = getTier(currentModel);
       if (!tier) {
         if (currentModel) unknownModels.add(currentModel);
@@ -231,11 +292,24 @@ function parseSession(sessionFile) {
       stats[tier].cache_read += cached;
       stats[tier].output     += dOut;
       stats[tier].turns      += 1;
-      totalTurns             += 1;
+      acc.totalTurns         += 1;
     }
   } catch (e) { /* file unreadable */ }
+}
 
-  return { stats, totalTurns, unknownModels, tokenRows, usageRows };
+// Parse a rollout plus its thread_spawn subagent rollouts. Returns per-tier
+// stats plus row counters so callers can distinguish "no token rows at all"
+// from "token rows present but info always null".
+function parseSession(sessionFile) {
+  const acc = {
+    stats: emptyStats(TIERS), unknownModels: new Set(),
+    totalTurns: 0, tokenRows: 0, usageRows: 0, // usageRows: non-null info, non-zero delta
+  };
+  parseOne(sessionFile, acc);
+  const children = findChildSessionFiles(sessionFile);
+  for (const f of children) parseOne(f, acc);
+  acc.subagentFiles = children.length;
+  return acc;
 }
 
 function computeSummary() {
@@ -260,6 +334,7 @@ function computeSummary() {
     pricing: { PRICING, TIERS, DELEGATED_TIERS, baselineTier },
   });
   summary.baselineModel = baselineTier;
+  summary.subagentFiles = parsed.subagentFiles || 0;
   return summary;
 }
 
@@ -310,6 +385,7 @@ function formatReport(summary) {
   out.push(bar);
   out.push('Session: ' + path.basename(summary.sessionFile));
   out.push('Turns:   ' + summary.totalTurns);
+  if (summary.subagentFiles > 0) out.push('Subagents: ' + summary.subagentFiles + ' rollouts included');
   out.push(bar);
   out.push('');
   for (const tier of TIERS) {

@@ -188,14 +188,14 @@ function registerHooksInSettings({ configDirOverride, log }) {
 
   settings.hooks.AfterTool.push({
     matcher: 'write_file|replace',
-    hooks: [{ name: 'hydra-auto-guard', type: 'command', command: hookCommand('hydra-auto-guard.js', configDirOverride) }],
+    hooks: [{ name: 'hydra-auto-guard', type: 'command', command: hookCommand('hydra-auto-guard.js', configDirOverride), timeout: 10000 }],
   });
   settings.hooks.SessionStart.push({
     matcher: 'startup',
-    hooks: [{ name: 'hydra-check-update', type: 'command', command: hookCommand('hydra-check-update.js', configDirOverride) }],
+    hooks: [{ name: 'hydra-check-update', type: 'command', command: hookCommand('hydra-check-update.js', configDirOverride), timeout: 10000 }],
   });
   settings.hooks.Notification.push({
-    hooks: [{ name: 'hydra-notify', type: 'command', command: hookCommand('hydra-notify.js', configDirOverride) }],
+    hooks: [{ name: 'hydra-notify', type: 'command', command: hookCommand('hydra-notify.js', configDirOverride), timeout: 5000 }],
   });
 
   fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
@@ -375,6 +375,7 @@ module.exports = {
       'Quick start:  /hydra:help   (inside Gemini CLI)',
       'Live stats:   /hydra:stats',
       'Restart Gemini CLI (or run /commands reload) to pick up the new commands.',
+      'Note: free and Google One accounts moved to Antigravity CLI (2026-06-18); Hydra\'s Gemini host targets Gemini CLI.',
     ];
   },
 

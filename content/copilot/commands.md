@@ -35,11 +35,13 @@ Run `node <skill-root>/scripts/hydra-control.js help` or display this guide; do 
 `/hail-hydra --status`
 
 Run `node <skill-root>/scripts/hydra-control.js status`. It checks version and owned files and reports the owned-file count; it is not a live capability probe.
-Use native `/skills info hail-hydra` to inspect discovery and `/skills reload` after an update; never silently choose another copy to turn a failed status into success.
+Use native `/skills get hail-hydra` to inspect discovery and `/skills reload` after an update; never silently choose another copy to turn a failed status into success.
 
 ## Statistics, comparison and context
 
 `/hail-hydra --stats` uses native `/usage` and `/context`; if unavailable, tell the user which commands to run rather than inventing values.
+
+Budget: `copilot --max-ai-credits N` (session) or `/goal <objective> --max-ai-credits N` caps credit spend; `/limits` inspects it, `/limits predict` suggests one. Hydra mode ceilings do not enforce billing. Per-agent usage: see the measurements guide.
 
 `/hail-hydra --stats <receipt.json>` reports an explicitly supplied run receipt.
 `/hail-hydra --compare <normal.json> <hydra.json>` compares compatible receipts.
@@ -60,7 +62,7 @@ Never report compatibility solely because a probe ran, or install dependencies, 
 
 Inspect a stable diff or the specified files with the appropriate native reviewer and Hydra role instructions. Check actual findings, not just role reports.
 Significant changes also need `hydra-sentinel-scan`, escalating concrete findings to `hydra-sentinel`.
-Copilot hooks are deferred until upstream hook reliability bugs are fixed; quality gates and `--notify` run in-task/manually for now.
+Hail Hydra does not install Copilot hooks; quality gates and `--notify` run in-task or manually.
 Hydra coding tasks already apply [automatic quality review](hydra-quality.md) without this utility.
 
 ## Codebase map
@@ -97,7 +99,7 @@ Do not submit an issue or upload logs, code or private task context unless expli
 
 ## Completion notification
 
-`/hail-hydra --notify <goal>` runs `node <skill-root>/scripts/hydra-control.js notify success|failure` once, manually, since Copilot hooks are deferred (see Preflight and guard).
+`/hail-hydra --notify <goal>` runs `node <skill-root>/scripts/hydra-control.js notify success|failure` once, manually, since Hail Hydra does not install Copilot hooks (see Preflight and guard).
 No player process or always-on notification is installed.
 
 ## Requested build and deployment

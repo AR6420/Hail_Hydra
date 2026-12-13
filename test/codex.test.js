@@ -64,13 +64,9 @@ for (const f of agentFiles) {
     assert.ok(/^model_reasoning_effort = "medium"$/m.test(text), `${f}: sol agents pin medium reasoning effort`);
   }
 
-  // C2 refutation: "inherit" is invalid — inherit by omission. hydra-sentinel
-  // is the one Write/Edit/Bash-free agent, so it alone gets read-only sandbox.
-  if (f === 'hydra-sentinel.toml') {
-    assert.ok(/^sandbox_mode = "read-only"$/m.test(text), `${f}: read-only sandbox (no write tools)`);
-  } else {
-    assert.ok(!text.includes('sandbox_mode'), `${f}: no sandbox_mode key (inherit by omission)`);
-  }
+  // Codex ignores sandbox_mode/approval_policy/model_provider/mcp_servers in
+  // agent files (they inherit the parent session) — never emit them.
+  assert.ok(!/sandbox_mode|approval_policy|model_provider|mcp_servers/.test(text), `${f}: no inherit-only keys`);
   assert.ok(text.includes('## Tool Restrictions (Codex)'), `${f}: tool-restriction prose present (C3)`);
 
   assert.ok(!text.includes('.claude'), `${f}: no .claude paths`);
@@ -86,6 +82,11 @@ assert.ok(
   fs.readFileSync(path.join(DIST, 'agents', 'hydra-sentinel.toml'), 'utf8').includes('Never create or modify files.'),
   'sentinel restriction prose forbids writes'
 );
+// Read-only agents state the inherit reality in prose (no sandbox_mode key).
+const sentinelToml = fs.readFileSync(path.join(DIST, 'agents', 'hydra-sentinel.toml'), 'utf8');
+assert.ok(sentinelToml.includes('Never create or modify files.'), 'sentinel prose: no file writes');
+assert.ok(sentinelToml.includes("inherits the parent session's sandbox"), 'sentinel prose states sandbox inheritance');
+assert.ok(!fs.readFileSync(path.join(DIST, 'agents', 'hydra-scout.toml'), 'utf8').includes("inherits the parent session's sandbox"), 'inherit sentence only on read-only agents');
 // C22 fix: codebase-map path is .codex (lowercase), never .Codex/.claude.
 const scoutToml = fs.readFileSync(path.join(DIST, 'agents', 'hydra-scout.toml'), 'utf8');
 assert.ok(scoutToml.includes('.codex/hydra/codebase-map.json'), 'scout map path is .codex/hydra/codebase-map.json');
@@ -154,6 +155,11 @@ assert.ok(
 // No statusline on Codex: SKILL prose rewritten to the tracking-state /
 // session-message reality; references/ ship to <base>/hydra/references/.
 assert.ok(!/statusline|status bar/i.test(fullSkill), 'full skill has no statusline mentions');
+// Removed Codex commands must not be documented anywhere in the payload prose.
+for (const f of fs.readdirSync(DIST, { recursive: true })) {
+  if (!/\.(md|toml|json)$/.test(f)) continue;
+  assert.ok(!/codex (cloud|apply)\b|codex\s+-c\b|--config\b/.test(fs.readFileSync(path.join(DIST, f), 'utf8')), `${f}: no removed codex commands`);
+}
 assert.ok(fullSkill.includes('hydra/cache/hydra-update-check.json'), 'full skill describes the cache-file update surfacing');
 assert.ok(fullSkill.includes('causing the model to respond'), 'bare-Claude leftover rewritten');
 assert.ok(fullSkill.includes('~/.codex/hydra/references/routing-guide.md'), 'full skill points at the installed references');
@@ -169,12 +175,13 @@ assert.ok(fragment.trimEnd().endsWith(MARKER_END), 'fragment ends with the END m
 assert.ok(Buffer.byteLength(fragment, 'utf8') <= FRAGMENT_BUDGET, `fragment within the ${FRAGMENT_BUDGET}-byte budget (C13)`);
 assert.ok(fragment.includes('~/.agents/skills/hydra/SKILL.md'), 'fragment points at the installed full skill');
 assert.ok(fragment.includes('$hydra-help'), 'fragment teaches the $ invocation');
+assert.ok(fragment.includes('/hooks') && fragment.includes('/subagents'), 'fragment notes /hooks trust and /subagents');
 assert.ok(!/\/hydra:/.test(fragment) && !/[^$]\bhydra:[a-z]/.test(fragment), 'no stray hydra: invocations');
 for (const t of TRIGGERS) assert.ok(fragment.includes(t), `fragment carries trigger ${t} byte-exact`);
 
 // hooks fragment (C6).
 const hooksFrag = JSON.parse(fs.readFileSync(path.join(DIST, 'hooks-fragment.json'), 'utf8'));
-assert.strictEqual(hooksFrag.hooks.PostToolUse[0].matcher, 'Write|Edit|MultiEdit', 'PostToolUse matcher');
+assert.strictEqual(hooksFrag.hooks.PostToolUse[0].matcher, 'apply_patch|Write|Edit|MultiEdit', 'PostToolUse matcher');
 assert.ok(Array.isArray(hooksFrag.hooks.SessionStart), 'SessionStart entry present');
 for (const entries of Object.values(hooksFrag.hooks)) {
   for (const entry of entries) {
@@ -238,6 +245,39 @@ assert.strictEqual(runHook('hydra-auto-guard.js', JSON.stringify({
 })), '', 'trivial edit stays silent');
 assert.strictEqual(runHook('hydra-auto-guard.js', '{ not json'), '', 'malformed stdin stays silent');
 
+// apply_patch (patch text in tool_input.command; paths resolve against data.cwd).
+const projDir = path.join(scratch, 'proj');
+const patchHook = (sid, command, ti = {}) => runHook('hydra-auto-guard.js', JSON.stringify({
+  session_id: sid, cwd: projDir, tool_name: 'apply_patch', tool_input: { command, ...ti },
+}));
+const plus = (n) => Array.from({ length: n }, (_, i) => '+line ' + i).join('\n');
+const tracked = (sid) => fs.readFileSync(path.join(scratch, 'hydra-guard', sid + '.txt'), 'utf8');
+
+const pAdd = JSON.parse(patchHook('ap-add', '*** Begin Patch\n*** Add File: new.js\n+a\n*** End Patch'));
+assert.strictEqual(pAdd.hookSpecificOutput.hookEventName, 'PostToolUse', 'apply_patch Add → envelope');
+assert.ok(pAdd.hookSpecificOutput.additionalContext.includes('hydra-sentinel-scan'), 'apply_patch directive mentions sentinel-scan');
+assert.ok(tracked('ap-add').includes(path.join(projDir, 'new.js')), 'Add path resolved against payload cwd');
+
+assert.ok(patchHook('ap-big', '*** Begin Patch\n*** Update File: a.js\n@@\n' + plus(7) + '\n*** End Patch'), 'Update with 7 added lines → directive');
+assert.strictEqual(patchHook('ap-small', '*** Begin Patch\n*** Update File: a.js\n@@\n-x\n+y\n*** End Patch'), '', 'small hunk silent');
+
+patchHook('ap-move', '*** Begin Patch\n*** Update File: old.js\n*** Move to: moved.js\n@@\n' + plus(7) + '\n*** End Patch');
+assert.ok(tracked('ap-move').includes(path.join(projDir, 'moved.js')), 'Move to repoints the tracked path');
+assert.ok(!tracked('ap-move').includes('old.js'), 'old path not tracked');
+
+assert.strictEqual(patchHook('ap-del', '*** Begin Patch\n*** Delete File: gone.js\n*** End Patch'), '', 'delete-only patch silent');
+
+const multi = patchHook('ap-multi', '*** Begin Patch\n*** Update File: a.js\n@@\n' + plus(7) +
+  '\n*** Update File: b.js\n@@\n-x\n+y\n*** Add File: c.js\n+c\n*** Update File: d.js\n@@\n' + plus(7) + '\n*** End Patch');
+const multiEnv = JSON.parse(multi); // exactly one envelope
+assert.ok(multiEnv.hookSpecificOutput.additionalContext.length < 2500, 'joined multi-file directive stays bounded');
+assert.ok(!tracked('ap-multi').includes('d.js'), 'only the first 3 files of a patch are scanned');
+
+assert.ok(patchHook('ap-heredoc', "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: x.js\n+a\n*** End Patch\nEOF"), 'heredoc-wrapped patch parsed');
+assert.ok(patchHook('ap-array', null, { command: ['apply_patch', '*** Begin Patch\n*** Add File: y.js\n+a\n*** End Patch'] }), 'array command tolerated');
+assert.strictEqual(patchHook('ap-garbage', { not: 'a patch' }), '', 'garbage command stays silent');
+assert.strictEqual(patchHook('ap-empty', 'no markers here'), '', 'no markers stays silent');
+
 // sentinel-done clears the pending flag and writes the clean marker.
 const rDone = spawnSync(process.execPath, [path.join(DIST, 'hooks', 'hydra-sentinel-done.js'), SID], {
   env: tmpEnv, encoding: 'utf8', timeout: 15000,
@@ -290,15 +330,23 @@ const tm = require(path.join(DIST, 'hooks', 'hydra-token-math.js'));
 
 // Exact current prices per model id (USD/1M: input / cachedInput / output).
 const EXPECTED_PRICES = {
+  'gpt-6.3-astra': [8, 0.40, 40],
+  'gpt-6.2-astra': [8, 0.40, 40],
   'gpt-6-astra':   [10, 1.00, 50],
+  'gpt-6.2-sol':   [2, 0.10, 10],
   'gpt-6.1-sol':   [2, 0.10, 10],
   'gpt-6-sol':     [2, 0.20, 10],
+  'gpt-6.1-terra': [1, 0.05, 5],
   'gpt-6-luna':    [0.10, 0.01, 0.50],
-  'gpt-5.6-sol':   [4, 0.40, 20],
+  'gpt-5.6-sol':   [5, 0.50, 30],
   'gpt-5.6-terra': [2, 0.20, 12],
   'gpt-5.6-luna':  [0.20, 0.02, 1.20],
   'gpt-5.5':       [5, 0.50, 30],
+  'gpt-5.4':       [2.50, 0.25, 15],
+  'gpt-5.4-mini':  [0.75, 0.075, 4.50],
+  'gpt-5.4-nano':  [0.20, 0.02, 1.25],
   'gpt-5.3-codex': [1.75, 0.175, 14],
+  'gpt-5.2':       [1.75, 0.175, 14],
 };
 for (const [id, [input, cacheRead, output]] of Object.entries(EXPECTED_PRICES)) {
   assert.strictEqual(tm.getTier(id), id, `${id} maps to itself`);
@@ -314,20 +362,24 @@ assert.strictEqual(tm.getTier('gpt-5.6-luna-20260901'), 'gpt-5.6-luna', 'compact
 assert.strictEqual(tm.getTier('gpt-5.6'), 'gpt-5.6-sol', 'gpt-5.6 alias');
 assert.strictEqual(tm.getTier('gpt-5.6-2026-09-01'), 'gpt-5.6-sol', 'dated alias');
 // Newer GPT-6 point releases price at the newest known model in that line.
-assert.strictEqual(tm.getTier('gpt-6.2-sol'), 'gpt-6.1-sol', 'gpt-6.2-sol falls back to gpt-6.1-sol');
+assert.strictEqual(tm.getTier('gpt-6.4-sol'), 'gpt-6.2-sol', 'unlisted sol point release → newest sol');
+assert.strictEqual(tm.getTier('gpt-6.9-terra'), 'gpt-6.1-terra', 'unlisted terra point release → newest terra');
 assert.strictEqual(tm.getTier('gpt-6.3-luna'), 'gpt-6-luna');
-assert.strictEqual(tm.getTier('gpt-6.2-astra'), 'gpt-6-astra');
+assert.strictEqual(tm.getTier('gpt-6.4-astra'), 'gpt-6.3-astra');
 // Unknown → null (reported as unpriced).
 assert.strictEqual(tm.getTier('gpt-5.3-codex-spark'), null, 'spark has no published price');
-assert.strictEqual(tm.getTier('gpt-5.4'), null, 'retired models unpriced');
+assert.strictEqual(tm.getTier('gpt-5.4-pro'), null, '-pro has no cached price → unpriced');
+assert.strictEqual(tm.getTier('codex-auto-review'), null, 'guardian model unpriced');
 assert.strictEqual(tm.getTier('gpt-6-terra'), null, 'unlisted gpt-6 variant unpriced');
 assert.strictEqual(tm.getTier('gpt-7-sol'), null);
 assert.strictEqual(tm.getTier('claude-opus-5'), null);
 assert.strictEqual(tm.getTier(''), null);
 assert.deepStrictEqual(tm.DELEGATED_TIERS, ['gpt-6-luna', 'gpt-6-sol', 'gpt-5.6-luna', 'gpt-5.6-terra']);
 // Baseline = most-used non-delegated model; default gpt-6.1-sol.
-assert.strictEqual(tm.baselineModel({}), 'gpt-6.1-sol', 'default baseline');
-assert.strictEqual(tm.baselineModel({ 'gpt-6-luna': { turns: 9 } }), 'gpt-6.1-sol', 'delegated-only session → default');
+assert.ok(!tm.DELEGATED_TIERS.includes('gpt-6.1-terra'), 'terra is never pinned by Hydra → not delegated');
+assert.strictEqual(tm.baselineModel({}), 'gpt-6.3-astra', 'default baseline');
+assert.strictEqual(tm.baselineModel({ 'gpt-6-luna': { turns: 9 } }), 'gpt-6.3-astra', 'delegated-only session → default');
+assert.strictEqual(tm.baselineModel({ 'gpt-6.3-astra': { turns: 2 }, 'gpt-6.1-sol': { turns: 5 } }), 'gpt-6.1-sol', 'most-used main beats default');
 assert.strictEqual(tm.baselineModel({ 'gpt-6-astra': { turns: 1 }, 'gpt-5.5': { turns: 3 }, 'gpt-6-sol': { turns: 7 } }), 'gpt-5.5', 'most-used main model');
 
 const cdxHome = path.join(scratch, 'codex-config');
@@ -450,6 +502,44 @@ process.env.CODEX_HOME = cdxHomeEmpty;
 assert.deepStrictEqual(tm.computeSummary(), { available: false }, 'no session → unavailable');
 delete process.env.CODEX_HOME;
 
+// Subagent rollouts: thread_spawn children of the parent are aggregated,
+// guardian / unrelated children are not, and a child is never "the session".
+(() => {
+  const home = path.join(scratch, 'codex-children');
+  const d1 = path.join(home, 'sessions', '2026', '08', '10');
+  const d2 = path.join(home, 'sessions', '2026', '08', '11');
+  fs.mkdirSync(d1, { recursive: true });
+  fs.mkdirSync(d2, { recursive: true });
+  const m = (id, parent, source) => JSON.stringify({ timestamp: 't', type: 'session_meta', payload: {
+    id, cwd: process.cwd(), cli_version: '0.140.0', source, ...(parent ? { parent_thread_id: parent } : {}) } });
+  const spawn = (parent, depth) => ({ subagent: { thread_spawn: { parent_thread_id: parent, depth } } });
+  const w = (dir, name, lines) => { const f = path.join(dir, name); fs.writeFileSync(f, lines.join('\n') + '\n'); return f; };
+
+  const parent = w(d1, 'rollout-2026-08-10T10-00-00-p.jsonl', [m('P1', null, 'cli'), turnCtx('gpt-5.5'), tokenCount(1000, 0, 100, 0)]);
+  w(d1, 'rollout-2026-08-10T10-05-00-c1.jsonl', [m('C1', 'P1', spawn('P1', 1)), turnCtx('gpt-6-luna'), tokenCount(2000, 0, 200, 0)]);
+  w(d1, 'rollout-2026-08-10T10-06-00-c2.jsonl', [m('C2', 'C1', spawn('C1', 2)), turnCtx('gpt-6-luna'), tokenCount(500, 0, 50, 0)]);
+  w(d1, 'rollout-2026-08-10T10-07-00-g.jsonl', [m('G1', 'P1', { subagent: { other: 'guardian' } }), turnCtx('codex-auto-review'), tokenCount(9000, 0, 900, 0)]);
+  w(d1, 'rollout-2026-08-10T10-08-00-o.jsonl', [m('O1', 'OTHER', spawn('OTHER', 1)), turnCtx('gpt-6-luna'), tokenCount(7000, 0, 700, 0)]);
+  w(d2, 'rollout-2026-08-11T00-01-00-c3.jsonl', [m('C3', 'P1', spawn('P1', 1)), turnCtx('gpt-6-luna'), tokenCount(100, 0, 10, 0)]);
+  process.env.CODEX_HOME = home;
+
+  assert.strictEqual(tm.findActiveSessionFile(), parent, 'newest rollouts are children → active session is still the parent');
+  const parsed = tm.parseSession(parent);
+  assert.strictEqual(parsed.stats['gpt-6-luna'].input, 2600, 'child + grandchild + next-day child counted; guardian/unrelated not');
+  assert.strictEqual(parsed.stats['gpt-6-luna'].turns, 3);
+  assert.strictEqual(parsed.stats['gpt-5.5'].turns, 1);
+  assert.strictEqual(parsed.totalTurns, 4);
+  assert.strictEqual(parsed.subagentFiles, 3);
+  assert.ok(!parsed.unknownModels.has('codex-auto-review'), 'guardian model never surfaces as unpriced');
+
+  const sum = tm.computeSummary();
+  assert.strictEqual(sum.sessionFile, parent);
+  assert.strictEqual(sum.delegatedTurns, 3);
+  assert.ok(tm.formatReport(sum).includes('Subagents: 3 rollouts included'), 'report notes included subagent rollouts');
+  assert.ok(!tm.formatReport({ ...sum, subagentFiles: 0 }).includes('Subagents:'), 'no line without children');
+  delete process.env.CODEX_HOME;
+})();
+
 // READ-ONLY smoke-parse of one real rollout from the live install, if present.
 (() => {
   const realRoot = path.join(os.homedir(), '.codex', 'sessions');
@@ -543,7 +633,9 @@ assert.ok(host.plan('global', cfg, V).length > 25, 'plan lists the planned write
 
 const res1 = host.install({ scope: 'global', configDirOverride: cfg, version: V, log });
 assert.strictEqual(res1.anyFailed, false, 'install reports no failures');
-assert.strictEqual(res1.statusLineConfigured, false, 'codex has no statusline');
+const notes = host.postInstallNotes().join('\n');
+assert.ok(notes.includes('/hooks') && notes.includes('/subagents'), 'install notes mention /hooks re-trust and /subagents');
+assert.strictEqual(res1.statusLineConfigured, false, 'codex statusline not configured by Hydra');
 
 // Files.
 assert.strictEqual(fs.readdirSync(path.join(cfg, 'agents')).length, 10, '10 agent TOMLs installed');
@@ -559,7 +651,7 @@ for (const f of [...hookJs, 'hydra-task-complete.wav']) {
 
 // hooks.json.
 let hooksJson = JSON.parse(fs.readFileSync(path.join(cfg, 'hooks.json'), 'utf8'));
-assert.strictEqual(hooksJson.hooks.PostToolUse[0].matcher, 'Write|Edit|MultiEdit');
+assert.strictEqual(hooksJson.hooks.PostToolUse[0].matcher, 'apply_patch|Write|Edit|MultiEdit');
 const guardHandler = hooksJson.hooks.PostToolUse[0].hooks[0];
 const expectedCmd = `node "${path.join(cfg, 'hydra', 'hooks', 'hydra-auto-guard.js')}"`;
 assert.strictEqual(guardHandler.command, expectedCmd, 'command carries the absolute installed path');
@@ -574,6 +666,7 @@ for (const t of TRIGGERS) assert.ok(agentsMd.includes(t), `installed block carri
 
 // config.toml.
 let configText = fs.readFileSync(path.join(cfg, 'config.toml'), 'utf8');
+assert.ok(!/^\[hooks\]\s*$/m.test(configText), 'no inline [hooks] table (hooks live in hooks.json only)');
 assert.ok(configText.startsWith(MARKER_BEGIN), 'notify block inserted at the TOP (top-level key region)');
 assert.ok(configText.includes('hydra-notify-chain.js'), 'our notify line present');
 assert.ok(configText.includes('# hydra-prev: notify = [ "C:\\\\tools\\\\notify.exe", "turn-ended" ]'), 'original notify commented in place');

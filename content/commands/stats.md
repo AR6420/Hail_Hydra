@@ -6,7 +6,8 @@ allowed-tools: Bash, Read
 # Hydra Stats — Real Token Tracking
 
 Read the active Claude Code session log and compute actual token usage and
-savings. NO AI estimation — pure JSONL parsing.
+savings. NO AI estimation — pure JSONL parsing. The main session and its
+`subagents/` transcripts (Hydra heads and built-in agents) are both counted.
 
 Math + JSONL parsing live in the shared helper at
 `~/.claude/hooks/hydra-token-math.js`. Statusline and `/hydra:stats` both
@@ -75,11 +76,11 @@ function fmt(n) {
 
 const { stats, totalTurns, haikuCost, sonnetCost, opusCost, fableCost,
         hypotheticalCost, savedUSD, savedPct,
-        delegatedTurns, delegationRate, sessionFile, unknownModels } = summary;
+        delegatedTurns, delegationRate, sessionFile, unknownModels, subagents } = summary;
 
 const bar = '━'.repeat(40);
 
-// No-delegation guidance branch — when no Hydra subagents dispatched OR savings below indicator threshold
+// No-delegation guidance branch — when no Haiku/Sonnet turns ran OR savings below indicator threshold
 if (delegatedTurns === 0 || savedUSD < 0.01) {
   console.log('');
   console.log('🐉 Hydra Stats');
@@ -93,7 +94,8 @@ if (delegatedTurns === 0 || savedUSD < 0.01) {
   }
   console.log(bar);
   console.log('');
-  console.log('No Hydra subagent dispatches recorded in this session.');
+  if (subagents && subagents.count > 0) console.log('Subagents:          ' + subagents.count + ' (hydra: ' + subagents.hydra + ', other: ' + subagents.other + ')');
+  console.log('No Haiku/Sonnet turns recorded in this session.');
   console.log('');
   console.log('Hydra works best when invoked explicitly. Try:');
   console.log('  /hydra:guard       — security scan on Haiku');
@@ -128,12 +130,13 @@ console.log(bar);
 console.log('');
 console.log('Delegation rate:    ' + delegationRate.toFixed(1) + '% (' + delegatedTurns + '/' + totalTurns + ' turns)');
 console.log('All-Opus baseline:  \$' + hypotheticalCost.toFixed(3));
+if (subagents && subagents.count > 0) console.log('Subagents:          ' + subagents.count + ' (hydra: ' + subagents.hydra + ', other: ' + subagents.other + ')');
 console.log(bar);
 console.log('💰 ' + GREEN + 'Saved:           \$' + savedUSD.toFixed(3) + ' (' + savedPct.toFixed(1) + '%)' + RESET);
 console.log(bar);
 console.log('');
 console.log('Full session cost and limits: /usage');
-console.log('Reads Claude Code session JSONL directly. No AI estimation.');
+console.log('Reads Claude Code session JSONL (and subagents/) directly. No AI estimation.');
 if (unknownModels && unknownModels.size > 0) {
   console.log('');
   console.log('⚠️  Unknown models (not counted): ' + Array.from(unknownModels).join(', '));
@@ -149,6 +152,7 @@ Print the output exactly as the script emits. Do not summarize or reformat.
 ## Notes
 
 - `All-Opus baseline` is hypothetical cost if every turn had been the session's Opus generation.
-- Stats are session-scoped.
+- Stats are session-scoped. They cover the main transcript plus every `subagents/agent-*.jsonl` (Hydra heads and built-in agents such as general-purpose, Explore, Plan). Tiers are classified by model, not agent name, so Opus or Fable subagents add cost and no savings. `Subagents` counts transcripts that recorded at least one turn.
+- Repeated content-block lines of one API message are counted once.
 - Cache-read and cache-write prices are per generation (see the table above), not a fixed share of input.
 - Session cost, plan limits and activity are in Claude Code's built-in `/usage`. This command shows only Hydra's per-tier split and savings.

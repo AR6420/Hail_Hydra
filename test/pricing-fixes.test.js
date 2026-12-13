@@ -62,6 +62,14 @@ assert.strictEqual(gtm.getTier('gemini-3-flash-preview'), 'flash-3');
 assert.strictEqual(gtm.getTier('gemini-3.1-flash'), null);
 assert.strictEqual(gtm.getTier('gemini-2.0-flash'), null);
 assert.strictEqual(gtm.getTier('gemini-4-pro'), null);
+assert.strictEqual(gtm.getTier('gemini-4-hydrogen'), 'hydrogen-4');
+assert.strictEqual(gtm.getTier('gemini-4-neon'), 'neon-4');
+assert.strictEqual(gtm.getTier('gemini-4-carbon'), 'carbon-4');
+assert.strictEqual(gtm.getTier('gemini-4-argon'), 'carbon-4');
+assert.deepStrictEqual(gtm.getPrice('gemini-4-neon'), { input: 3.00, output: 15.00, cacheRead: 0.15 });
+assert.deepStrictEqual(gtm.getPrice('gemini-4-carbon'), { input: 4.00, output: 20.00, cacheRead: 0.20 });
+assert.deepStrictEqual(gtm.getPrice('gemini-4-hydrogen'), { input: 1.50, output: 7.50, cacheRead: 0.075 });
+assert.ok(gtm.DELEGATED_TIERS.includes('hydrogen-4') && !gtm.DELEGATED_TIERS.includes('carbon-4'));
 // Flash tiers delegated; pro tiers not.
 assert.ok(['flash-3.6', 'flash-3.8', 'flash-lite-3.1', 'flash-lite-3.5'].every((t) => gtm.DELEGATED_TIERS.includes(t)));
 assert.ok(!gtm.DELEGATED_TIERS.includes('pro') && !gtm.DELEGATED_TIERS.includes('pro-2.5'));
@@ -74,11 +82,13 @@ assert.ok(!gtm.DELEGATED_TIERS.includes('pro') && !gtm.DELEGATED_TIERS.includes(
     JSON.stringify({ type: 'gemini', model: 'gemini-3.5-flash', tokens: { input: 100, output: 10, cached: 0, thoughts: 0, tool: 0 } }),
     JSON.stringify({ type: 'gemini', model: 'gemini-3.5-flash-lite', tokens: { input: 100, output: 10, cached: 0, thoughts: 0, tool: 0 } }),
     JSON.stringify({ type: 'gemini', model: 'gemini-3.1-flash', tokens: { input: 100, output: 10, cached: 0, thoughts: 0, tool: 0 } }),
+    JSON.stringify({ type: 'gemini', model: 'gemini-4-xenon', tokens: { input: 100, output: 10, cached: 0, thoughts: 0, tool: 0 } }),
   ].join('\n'));
   const parsed = gtm.parseSession(f);
   assert.strictEqual(parsed.stats['flash-3.6'].turns, 1, '3.5-flash billed as 3.6-flash');
   assert.strictEqual(parsed.stats['flash-lite-3.5'].turns, 1, '3.5-flash-lite billed on its own tier');
   assert.ok(parsed.unknownModels.has('gemini-3.1-flash'), 'unpriced generation surfaces as unknown');
+  assert.ok(parsed.unknownModels.has('gemini-4-xenon'), 'unknown gemini-4 id surfaces as unknown');
 }
 console.log('pricing-fixes: gemini tier map ok');
 
