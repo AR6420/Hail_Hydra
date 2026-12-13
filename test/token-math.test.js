@@ -216,6 +216,121 @@ near(summary.savedUSD, 0.661, 'savedUSD');
 near(summary.haikuCost, 0.079, 'haikuCost alias');
 assert.strictEqual(summary.delegatedTurns, 3);
 
+// --- subagent transcripts + message-id dedupe ----------------------------
+const turnId = (model, input, output, id) => {
+  const o = JSON.parse(turnU(model, input, output));
+  o.message.id = id;
+  return JSON.stringify(o);
+};
+// subs: { 'agent-x': { lines: [...], meta: '<raw meta.json text>' | undefined } }
+let sessN = 0;
+const mkSession = (mainLines, subs) => {
+  const base = path.join(tmpDir, `sess-${sessN++}`);
+  fs.writeFileSync(base + '.jsonl', mainLines.join('\n') + '\n');
+  if (subs) {
+    const dir = path.join(base, 'subagents');
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [name, sub] of Object.entries(subs)) {
+      fs.writeFileSync(path.join(dir, name + '.jsonl'), sub.lines.join('\n') + '\n');
+      if (sub.meta !== undefined) fs.writeFileSync(path.join(dir, name + '.meta.json'), sub.meta);
+    }
+  }
+  return base + '.jsonl';
+};
+const meta = (agentType) => JSON.stringify({ agentType });
+const sumOf = (p) => makeSummary({ ...p, sessionFile: 'x', pricing: { PRICING: tm.PRICING, TIERS: tm.TIERS, DELEGATED_TIERS: tm.DELEGATED_TIERS, baselineTier: 'opus-5.5' } });
+
+// 1. mixed haiku (hydra) + sonnet (other) subagents under an Opus main.
+const sub1 = tm.parseSession(mkSession([turnU('claude-opus-5-5', 10000, 1000)], {
+  'agent-a': { lines: [turnU('claude-haiku-5-5', 10000, 1000)], meta: meta('hydra-scout') },
+  'agent-b': { lines: [turnU('claude-sonnet-5-5', 20000, 2000)], meta: meta('general-purpose') }
+}));
+assert.strictEqual(sub1.totalTurns, 3);
+assert.strictEqual(sub1.stats.haiku.turns, 1);
+assert.strictEqual(sub1.stats.sonnet.turns, 1);
+assert.deepStrictEqual(sub1.subagents, { count: 2, hydra: 1, other: 1 });
+// actual 0.0015 + 0.06 + 0.06; baseline 0.06 + 0.06 + 0.12 = 0.24.
+const sub1s = sumOf(sub1);
+near(sub1s.actualCost, 0.1215, 'subagent actualCost');
+near(sub1s.savedUSD, 0.1185, 'subagent savedUSD');
+assert.strictEqual(sub1s.delegatedTurns, 2);
+// cached re-parse (unchanged files) gives the same answer
+assert.deepStrictEqual(tm.parseSession(mkSession([turnU('claude-opus-5-5', 10000, 1000)], {
+  'agent-a': { lines: [turnU('claude-haiku-5-5', 10000, 1000)], meta: meta('hydra-scout') },
+  'agent-b': { lines: [turnU('claude-sonnet-5-5', 20000, 2000)], meta: meta('general-purpose') }
+})).stats, sub1.stats);
+
+// 2. Opus-only subagent: no savings, not a delegation.
+const sub2 = tm.parseSession(mkSession([turnU('claude-opus-5-5', 10000, 1000)], {
+  'agent-p': { lines: [turnU('claude-opus-5-5', 10000, 1000)], meta: meta('Plan') }
+}));
+assert.strictEqual(sub2.stats.opus.turns, 2);
+assert.deepStrictEqual(sub2.subagents, { count: 1, hydra: 0, other: 1 });
+const sub2s = sumOf(sub2);
+near(sub2s.savedUSD, 0, 'opus-only subagent savedUSD');
+assert.strictEqual(sub2s.delegatedTurns, 0);
+
+// 3. Fable subagent: counted as fable, savings clamp at 0.
+const sub3 = tm.parseSession(mkSession([turnU('claude-opus-5-5', 10000, 1000)], {
+  'agent-f': { lines: [turnU('claude-fable-5-2', 10000, 1000)], meta: meta('x') }
+}));
+assert.strictEqual(sub3.stats.fable.turns, 1);
+assert.strictEqual(sumOf(sub3).savedUSD, 0);
+
+// 4. message.id dedupe: same id repeated per content block counts once;
+// no-id lines still each count; same id in two different files counts twice.
+const dd = tm.parseSession(mkSession([
+  turnId('claude-opus-5-5', 1000, 100, 'msg_1'),
+  turnId('claude-opus-5-5', 1000, 100, 'msg_1'),
+  turnId('claude-opus-5-5', 1000, 100, 'msg_1'),
+  turnU('claude-opus-5-5', 1000, 100),
+  turnU('claude-opus-5-5', 1000, 100)
+]));
+assert.strictEqual(dd.totalTurns, 3);
+assert.strictEqual(dd.stats.opus.input, 3000);
+const dd2 = tm.parseSession(mkSession([turnId('claude-opus-5-5', 1000, 100, 'msg_1')], {
+  'agent-d': { lines: [turnId('claude-opus-5-5', 1000, 100, 'msg_1')], meta: meta('x') }
+}));
+assert.strictEqual(dd2.totalTurns, 2);
+
+// 5. No subagents dir.
+assert.deepStrictEqual(tm.parseSession(mkSession([turnU('claude-opus-5-5', 1000, 100)])).subagents, { count: 0, hydra: 0, other: 0 });
+
+// 6. Junk: bad lines, empty file, broken/missing meta, model-calls dir, non-jsonl.
+const junkFile = mkSession([turnU('claude-opus-5-5', 1000, 100)], {
+  'agent-j1': { lines: ['not json {', turnU('claude-haiku-5-5', 1000, 100)], meta: '{broken' },
+  'agent-j2': { lines: [''], meta: meta('hydra-coder') },
+  'agent-j3': { lines: [turnU('claude-sonnet-5-5', 1000, 100)] }
+});
+fs.mkdirSync(path.join(path.dirname(junkFile), path.basename(junkFile, '.jsonl'), 'subagents', 'model-calls'), { recursive: true });
+const junk = tm.parseSession(junkFile);
+assert.strictEqual(junk.totalTurns, 3);
+assert.deepStrictEqual(junk.subagents, { count: 2, hydra: 0, other: 2 });
+
+// 7. Baseline generation counts subagent Opus turns.
+const sub7 = tm.parseSession(mkSession([turnU('claude-opus-5-5', 1000, 100)], {
+  'agent-o': { lines: [turnId('claude-opus-4-5', 1000, 100, 'a'), turnId('claude-opus-4-5', 1000, 100, 'b')], meta: meta('Plan') }
+}));
+assert.strictEqual(sub7.baselineGen, 'opus-4.5');
+
+// 8. subagentFiles: sorted, agent-*.jsonl only.
+assert.deepStrictEqual(
+  tm.subagentFiles(junkFile).map(f => path.basename(f)),
+  ['agent-j1.jsonl', 'agent-j2.jsonl', 'agent-j3.jsonl']
+);
+
+// 9. Poisoned disk cache: entries with non-finite or bad values are reparsed.
+const poisonFile = mkSession([turnU('claude-opus-5-5', 1000, 100)]);
+const clean = tm.parseSession(poisonFile);
+delete require.cache[require.resolve('../dist/claude/hooks/hydra-token-math.js')];
+const cache = JSON.parse(fs.readFileSync(tm.CACHE_FILE, 'utf8'));
+cache[poisonFile].r.stats.opus.cost = 'x';
+cache[poisonFile].r.turns = 1e30;
+fs.writeFileSync(tm.CACHE_FILE, JSON.stringify(cache));
+const tm2 = require('../dist/claude/hooks/hydra-token-math.js');
+assert.deepStrictEqual(tm2.parseSession(poisonFile).stats, clean.stats);
+assert.strictEqual(tm2.parseSession(poisonFile).totalTurns, clean.totalTurns);
+
 // --- delegation semantics -------------------------------------------------
 assert.deepStrictEqual(tm.DELEGATED_TIERS, ['haiku', 'sonnet']);
 assert.deepStrictEqual(tm.TIERS, ['haiku', 'sonnet', 'opus', 'fable']);

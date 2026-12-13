@@ -3,7 +3,7 @@
 ## Native measurements first
 
 Use the installed host's `/usage` for reported input/output/cached tokens
-and AI credits (or legacy premium requests), and `/context` for current
+and AI credits (GitHub AI Credits, token-priced; annual Pro/Pro+ plans may still show legacy premium requests), and `/context` for current
 context occupancy. If native measurements are unavailable, report them as
 unavailable — never replace missing values with zero.
 
@@ -21,6 +21,19 @@ the final counters, including the main agent and all workers. Set
 `node <skill-root>/scripts/hydra-usage.js report <receipt.json>` validates
 and summarizes one receipt. `compare <normal.json> <hydra.json>` compares
 two receipts against each other, not against a proof of correctness.
+
+## Per-agent usage
+
+`copilot -p ... --usage-output-file <path>` writes a session usage JSON with
+per-agent metrics (`agentMetrics`: one entry per agent name, summed over its
+runs, with `invocationCount`). Hail Hydra workers appear as
+`hail-hydra-<role>`. The schema is not documented upstream: read the file,
+do not assume fields. `hydra-usage.js` does not import it.
+
+## Budget guard
+
+`copilot --max-ai-credits N` or `/goal <objective> --max-ai-credits N` caps
+credit spend; `/limits` inspects it. Hydra mode ceilings do not enforce billing.
 
 ## A/B procedure
 

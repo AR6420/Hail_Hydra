@@ -227,10 +227,13 @@ after the session has recorded a few turns.
 ## Notes
 
 - Baseline is all-Pro: Pro-tier turns are priced via gemini-3.1-pro-preview
-  as a proxy (gemini-3-pro-preview has no published price).
+  as a proxy (gemini-3-pro-preview has no published price). Gemini 4 models
+  (hydrogen/neon/carbon) are priced at their own rates; the baseline stays 3.1-Pro.
 - Delegation rate counts turns recorded in subagent transcripts.
-- On OAuth (Google account / Code Assist) plans, daily quotas meter REQUESTS,
-  not token dollars — the request count line is the number that matters there.
+- Code Assist / OAuth quotas meter REQUESTS, not token dollars — the request
+  count line is the number that matters there.
+- Free and Google One accounts moved to Antigravity CLI on 2026-06-18; this
+  report covers Gemini CLI sessions only.
 `;
 
 // The update command must reinstall the gemini payload non-interactively.
@@ -281,6 +284,8 @@ function emit() {
     '- Full protocol: `hydra/SKILL.md` under your Gemini config dir (project `./.gemini/` first, then `~/.gemini/`) — read it when you need the complete Hydra playbook.',
     '- Hydra commands are native: `/hydra:help`, `/hydra:stats`, `/hydra:guard`, ...',
     '- Force a specific head with `@hydra-<name>`; otherwise delegation is description-driven.',
+    '- Gemini CLI built-in agents (`codebase_investigator`, `cli_help`, `generalist`) are fine for their niche, but prefer the `hydra-*` heads for exploration, code, tests, docs and review so work lands on the cheap tiers.',
+    '- `/stats heatmap` (newer Gemini CLI versions) shows daily token trends alongside `/hydra:stats`.',
     MARKER_END,
     '',
   ].join('\n');

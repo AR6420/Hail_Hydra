@@ -5,6 +5,69 @@ All notable changes to the Hydra framework will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.1] - 2026-12-13
+
+### Added
+- **Gemini 4 pricing.** Hydrogen 4 ($1.50/$7.50, $0.075 cache read), Neon 4
+  ($3/$15, $0.15) and Carbon 4 ($4/$20, $0.20). `gemini-4-argon` is billed as
+  Carbon 4 (routed from 2026-12-15). Hydrogen 4 is a delegated tier. The
+  savings baseline stays Gemini 3.1 Pro, and `/hydra:stats` notes when Neon 4
+  or Carbon 4 turns are present.
+- **Copilot `hail-hydra-<role>` custom agents.** Twelve agents installed to the
+  Copilot agents directory, with `user-invocable: false` and no `model:` field,
+  so they inherit the session model. The installer records them in its
+  manifest, leaves same-name files it did not install untouched, and removes
+  only recorded agents on uninstall.
+- **Copilot docs.** `--usage-output-file` (per-agent `agentMetrics`),
+  `--max-ai-credits`, `/goal ... --max-ai-credits` and `/limits`.
+- **Gemini hook timeouts.** Installed hooks declare explicit timeouts:
+  auto-guard 10 s, update check 10 s, notify 5 s.
+
+### Changed
+- **Codex pricing.** GPT-5.6 Sol is now $5/$0.50/$30 per MTok. Added pricing for
+  `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-5.4`,
+  `gpt-5.4-mini`, `gpt-5.4-nano` and `gpt-5.2`. The default savings baseline is
+  now `gpt-6.3-astra` ($8/$40). `gpt-6-terra`, Spark, `*-pro` and
+  `codex-auto-review` remain unpriced.
+- **Codex hook matcher.** Auto-guard now matches `apply_patch|Write|Edit|MultiEdit`.
+  Run `/hooks` once in Codex to re-trust the hooks. They stay inert until then.
+- **Gemini pricing and notes.** Gemini stats describe OAuth usage as request
+  metering and say Antigravity CLI is the path for free and Google One users
+  (moved 2026-06-18). Host Notes mention built-in agents and `/stats heatmap`
+  (newer Gemini CLI versions). Flash 3.6/3.8 prices are unchanged.
+- **Copilot model and commands.** Mid-tier model is `gpt-6.1-terra` (was
+  `gpt-5.6-terra`). `/skills info` is now `/skills get`. Hooks wording says
+  Hail Hydra does not install Copilot hooks, and the installer prompt text
+  matches.
+
+### Fixed
+- **Claude stats and statusline include subagents.** `/hydra:stats` and the
+  statusline count subagent transcripts, including built-in general-purpose and
+  Explore agents, billed at their own model's rate. Delegation rate and savings
+  are no longer near zero when Claude runs agents in the background. A new
+  `Subagents` line in `/hydra:stats` shows the count.
+- **Claude token counts no longer double.** Content-block lines that share one
+  API `message.id` were counted once per line, roughly doubling turns, tokens
+  and cost. Lines are now deduplicated per transcript file. Numbers drop
+  compared with 2.6.0.
+- **Codex stats include subagent rollouts.** Child rollouts created by
+  `thread_spawn` are added to the session total, and an active-session lookup
+  no longer picks a subagent rollout.
+- **Codex auto-guard sees `apply_patch` edits.** Edits made through
+  `apply_patch` now trigger the substantial-edit check.
+- **Invalid Codex agent setting removed.** `sandbox_mode` is no longer written
+  to agent TOML files. Read-only agents inherit the parent sandbox.
+
+### Known limitations
+- Copilot model IDs (`gpt-6.1-terra`, `gpt-6-luna`, `claude-haiku-5.5`,
+  `claude-sonnet-5.5`) are inferred from display names. Copilot agent dispatch
+  by the `/hail-hydra` skill has not been tested live.
+- Gemini 3.6/3.8 Flash has a price change scheduled for 2027-01-01. It is not
+  applied yet.
+- Codex long-context price bands (above 272K input tokens) are not modeled.
+- Gemini 4 main turns can show zero savings, because the baseline is still
+  Gemini 3.1 Pro.
+
 ## [2.6.0] - 2026-12-12
 
 ### Added
@@ -526,6 +589,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wave execution, verification reports, handoff protocol
 - 4 orchestrator-level speed optimizations
 
+[2.6.1]: https://github.com/AR6420/Hail_Hydra/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/AR6420/Hail_Hydra/compare/v2.5.3...v2.6.0
 [2.2.0]: https://github.com/AR6420/Hail_Hydra/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/AR6420/Hail_Hydra/compare/v2.1.0...v2.1.1

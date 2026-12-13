@@ -2,7 +2,7 @@
 
 // Hydra Update Checker — Codex CLI SessionStart hook.
 //
-// Codex has no statusline, and its `systemMessage` hook output is parsed but
+// Hydra does not integrate with Codex's customizable statusline, and its `systemMessage` hook output is parsed but
 // not implemented (C8) — so an available update is surfaced through the
 // reliable channel: SessionStart `hookSpecificOutput.additionalContext`.
 // The npm check itself runs in a detached background child (lib/update-core)

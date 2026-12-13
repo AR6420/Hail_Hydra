@@ -97,6 +97,7 @@ function createInstalledRoot(options = {}) {
     host: manifestHost,
     version: manifestVersion,
     files: manifestFiles,
+    ...(options.manifestExtra || {}),
   });
   return root;
 }
@@ -459,6 +460,11 @@ async function main() {
   const sourceStatus = runCli(CONTROL_PATH, ['status'], 1);
   assert.match(sourceStatus.stderr, /not installed/i);
   assert.strictEqual(sourceStatus.stdout, '');
+
+  {
+    const root = createInstalledRoot({ manifestExtra: { agents: ['hail-hydra-coder.agent.md'] } });
+    assert.doesNotThrow(() => control.inspectStatus(root), 'extra agents key is ignored');
+  }
 
   {
     const root = createInstalledRoot({ manifestFiles: [...defaultManifestFiles(), '../secret.txt'] });

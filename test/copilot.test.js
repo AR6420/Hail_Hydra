@@ -109,7 +109,12 @@ assert.match(commands, /\(hydra-quality\.md\)/);
 assert.match(commands, /\(hydra-measurements\.md\)/);
 assert.match(commands, /Unknown flags, missing required/);
 assert.match(commands, /their effects end\s+with that invocation/);
-assert.match(commands, /Copilot hooks are deferred until upstream hook reliability bugs are fixed/);
+assert.match(commands, /Hail Hydra does not install Copilot hooks/);
+assert.ok(!commands.includes('skills info') && !skill.includes('skills info'), 'no retired /skills info');
+assert.match(commands, /--max-ai-credits/);
+assert.match(measurements, /--usage-output-file/);
+assert.match(measurements, /invocationCount/);
+assert.ok(!skill.includes('not registered agents'), 'roles are installed as custom agents');
 assert.match(commands, /never `\.env` contents or values/);
 assert.match(commands, /No player process/);
 assert.match(measurements, /^1\. /m);
@@ -123,7 +128,7 @@ assert.match(commands, /checks version and owned files/);
 assert.match(skill, /its `models` list/);
 assert.match(skill, /report the substitution/);
 assert.ok(Buffer.byteLength(skill, 'utf8') < 6000, 'bounded on-demand context');
-assert.deepStrictEqual(fs.readdirSync(host.distDir), ['skills'], 'no automatic host payload');
+assert.deepStrictEqual(fs.readdirSync(host.distDir), ['agents', 'skills'], 'no hooks/config payload; agents + skill only');
 
 const roles = JSON.parse(fs.readFileSync(path.join(source, 'references', 'roles.json'), 'utf8'));
 const canonical = fs.readdirSync(path.join(ROOT, 'content', 'agents')).filter((f) => f.endsWith('.md')).sort();
@@ -137,8 +142,33 @@ for (const otherHost of ['claude', 'gemini', 'codex']) {
   `${otherHost}: canonical role catalogue unchanged`);
 }
 assert.deepStrictEqual(MODEL_MAP.haiku.models, ['claude-haiku-5.5', 'gpt-6-luna'], 'cheap tier: Haiku first');
-assert.deepStrictEqual(MODEL_MAP.sonnet.models, ['claude-sonnet-5.5', 'gpt-5.6-terra'], 'mid tier: Sonnet first');
-const payloadCount = roles.length + 10;
+assert.deepStrictEqual(MODEL_MAP.sonnet.models, ['claude-sonnet-5.5', 'gpt-6.1-terra'], 'mid tier: Sonnet first');
+assert.ok(!JSON.stringify(MODEL_MAP).includes('5.6-terra'), 'no stale terra id');
+const payloadCount = roles.length * 2 + 10;
+const agentDir = path.join(host.distDir, 'agents');
+const agentFiles = fs.readdirSync(agentDir).sort();
+assert.deepStrictEqual(agentFiles, roles.map((role) => role.agent + '.agent.md').sort(), 'one agent per role');
+assert.strictEqual(agentFiles.length, 12);
+const AGENT_TOOL_SET = new Set(['read', 'edit', 'execute', 'search', 'web']);
+for (const file of agentFiles) {
+  const text = fs.readFileSync(path.join(agentDir, file), 'utf8');
+  const stem = file.replace(/\.agent\.md$/, '');
+  const fm = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  assert.ok(fm, `${file}: frontmatter`);
+  assert.match(fm[1], new RegExp(`^name: ${stem}$`, 'm'));
+  const description = JSON.parse(/^description: (.+)$/m.exec(fm[1])[1]);
+  assert.ok(description.length > 0 && description.length <= 400, `${file}: description length`);
+  const tools = JSON.parse(/^tools: (.+)$/m.exec(fm[1])[1]);
+  assert.ok(tools.length && tools.every((tool) => AGENT_TOOL_SET.has(tool)), `${file}: tool aliases`);
+  assert.ok(!tools.includes('agent'), `${file}: no delegation alias`);
+  assert.match(fm[1], /^user-invocable: false$/m);
+  assert.ok(!/^model:|^disable-model-invocation:/m.test(fm[1]), `${file}: inherits model, default invocation`);
+  assert.match(text, /Do not delegate again/);
+  assert.ok(text.length < 30000, `${file}: body limit`);
+  if (['sentinel', 'sentinel-scan', 'architect', 'researcher'].some((r) => stem === 'hail-hydra-' + r)) {
+    assert.ok(!tools.includes('edit'), `${file}: read-only role has no edit`);
+  }
+}
 for (const role of roles) {
   const tierEntry = Object.values(MODEL_MAP).find((model) => model.tier === role.tier);
   assert.ok(tierEntry, `${role.name}: known tier`);
@@ -349,7 +379,7 @@ try {
     assert.strictEqual(fs.readFileSync(path.join(cfg, file), 'utf8'), content);
   }
   assert.strictEqual(fs.existsSync(path.join(cfg, 'hooks')), false, 'utilities do not add global hooks');
-  assert.deepStrictEqual(fs.readdirSync(cfg).sort(), [...Object.keys(userFiles), 'skills'].sort());
+  assert.deepStrictEqual(fs.readdirSync(cfg).sort(), [...Object.keys(userFiles), 'agents', 'skills'].sort());
   assert.strictEqual(fs.readFileSync(path.join(cfg, SKILL, 'VERSION'), 'utf8').trim(), VERSION);
   assert.strictEqual(host.status(cfg)['Global Copilot'].installed, payloadCount);
   assert.ok(host.hasAnyInstalled('global', cfg));
@@ -362,6 +392,52 @@ try {
   delete process.env.COPILOT_HOME;
 
   const envHomeDir = fresh();
+  // custom agents: ownership, preservation, uninstall
+  {
+    const base = fresh();
+    const agents = path.join(base, 'agents');
+    fs.mkdirSync(agents);
+    const mine = path.join(agents, 'hail-hydra-coder.agent.md');
+    fs.writeFileSync(mine, 'user wrote this\n');
+    fs.writeFileSync(path.join(agents, 'other.agent.md'), 'other\n');
+    install(base);
+    assert.strictEqual(fs.readFileSync(mine, 'utf8'), 'user wrote this\n', 'unowned differing agent preserved');
+    const recorded = JSON.parse(fs.readFileSync(path.join(base, SKILL, MANIFEST), 'utf8'));
+    assert.ok(!recorded.agents.includes('hail-hydra-coder.agent.md'), 'preserved file not recorded');
+    assert.strictEqual(recorded.agents.length, 11);
+    assert.ok(fs.existsSync(path.join(agents, 'hail-hydra-scout.agent.md')));
+    const targets = host.uninstallTargets(base).map((target) => target.dest);
+    assert.ok(!targets.includes(mine) && !targets.some((dest) => dest.endsWith('other.agent.md')));
+    assert.strictEqual(targets.filter((dest) => dest.endsWith('.agent.md')).length, 11);
+    for (const dest of targets) fs.unlinkSync(dest);
+    assert.deepStrictEqual(fs.readdirSync(agents).sort(), ['hail-hydra-coder.agent.md', 'other.agent.md']);
+
+    const tampered = fresh();
+    install(tampered);
+    const mf = path.join(tampered, SKILL, MANIFEST);
+    const parsed = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    fs.writeFileSync(mf, JSON.stringify({ ...parsed, agents: ['../x'] }));
+    assert.throws(() => host.uninstallTargets(tampered), /Invalid Copilot Hydra manifest/);
+    assert.ok(fs.existsSync(path.join(tampered, 'agents', 'hail-hydra-coder.agent.md')), 'nothing removed');
+
+    const interrupted = fresh();
+    install(interrupted);
+    fs.unlinkSync(path.join(interrupted, 'agents', 'hail-hydra-coder.agent.md'));
+    assert.ok(host.uninstallTargets(interrupted).length > 0, 'partial install still uninstallable');
+
+    const project2 = fresh();
+    process.chdir(project2);
+    install(fresh(), 'local');
+    assert.ok(fs.existsSync(path.join(project2, '.github', 'agents', 'hail-hydra-coder.agent.md')), 'local agents dir');
+    process.chdir(scratch);
+
+    if (process.platform !== 'win32') {
+      const linked = fresh();
+      fs.symlinkSync(fresh(), path.join(linked, 'agents'));
+      assert.throws(() => install(linked), /symlink/);
+    }
+  }
+
   const envOutput = cli(['--copilot', '--global', '--yes'], scratch, 0, { COPILOT_HOME: envHomeDir });
   assert.match(envOutput, /hail-hydra/);
   assert.ok(fs.existsSync(path.join(envHomeDir, SKILL, 'SKILL.md')), 'COPILOT_HOME env var used for install');
@@ -378,7 +454,10 @@ try {
   assert.match(output, /\/hail-hydra <task>/);
   assert.match(output, /Task modes: --mode turbo, balanced \(default\), or economy/);
   assert.match(output, /cheap model per tier/);
-  assert.match(output, /Copilot hooks are deferred until upstream hook reliability bugs are fixed/);
+  assert.match(output, /\/skills get hail-hydra/);
+  assert.ok(!/skills info|deferred/.test(output), 'no stale notes');
+  assert.match(output, /does not install Copilot hooks/);
+  assert.match(output, /\/model/);
   assert.ok(!/Hooks registered|Sentinel pipeline active|StatusLine configured/.test(output),
     'instruction-gated completion does not claim automatic hooks');
   assert.match(cli(['--agent=copilot', '--status', '--config-dir', cliCfg]), new RegExp(`v${VERSION.replace(/\./g, '\\.')}`));

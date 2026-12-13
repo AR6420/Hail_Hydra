@@ -17,7 +17,7 @@ With no task, show a short usage example without starting agents.
 
 Stay in this session, directory, authentication and permissions. Use native subagents only.
 Never launch another AI CLI (`copilot`, `agency`, `claude`, `gemini`, `codex`), API client or orchestration provider for the task.
-Do not bypass permissions, send code to another provider, install hooks or global instructions, pin a persistent agent/model, or enable autopilot.
+Do not bypass permissions, send code to another provider, install hooks or global instructions, pin a persistent main agent/model or change the user's /agent selection, or enable autopilot.
 
 ## Explicit utilities
 
@@ -62,9 +62,9 @@ The selected main model owns reasoning, design, complex debugging and final acce
 
 ## Dispatch
 
-Roles are private prompts, not registered agents; pass task, paths, criteria, write scope, context, output contract, budget and permissions.
+Each role is installed as custom agent `hail-hydra-<role>`; prefer it. If missing or blocked, use a native subagent with `references/<role>.md` as its prompt. Pass task, paths, criteria, write scope, context, output contract, budget and permissions.
 
-Dispatch each role with its `models` list, in order. If policy-disabled or rejected, try the next entry, then the cheapest suitable host model, and report the substitution; an explicit user model choice overrides the list.
+Agents inherit the session model; for a native subagent use its `models` list as the hint, in order, and check exact IDs with `/model`. If policy-disabled or rejected, try the next entry, then the cheapest suitable host model, and report the substitution; an explicit user model choice overrides the list.
 Role tiers are hints, not capability caps.
 Keep unresolved high-risk logic in the main agent, and delegate hard units only to an explicitly chosen capable model, not a cheap default.
 Never change `/model` or session settings. If model selection is unavailable, say so and work directly.
